@@ -10,7 +10,7 @@
   // (map-estimated.js). A layer of its own: never clustered with real markers.
   let estimatedLayer = null;
   // Region contours (scope-contours.js): owns its own layer,
-  // pane and cache. Computes nothing while the toggle is off.
+  // pane and cache. Computes nothing while it is off (layers menu, Overlays).
   let reachOverlay = null;
   let reported = { nodes: [], method: null };
   let clusterGroup = null;
@@ -193,6 +193,15 @@
   // harness that loads map.js alone) names pass through as given and no node
   // has evidence for a region, so the page still starts.
   var NO_EVIDENCE = { declared: false, observed: false };
+  // Region contours on or off, from its item in the layers menu: stored,
+  // written to the hash (?contours=1) and shown.
+  function setScopeContours(on) {
+    filters.scopeContours = on;
+    localStorage.setItem('meshcore-map-scope-contours', on);
+    if (window.ScopeContours) window.ScopeContours.writeHashFlag(on);
+    if (reachOverlay) reachOverlay.setVisible(on);
+  }
+
   function normRegion(s) { return window.ScopeContours ? window.ScopeContours.normRegion(s) : (s == null ? '' : String(s)); }
   function nodeRegionEvidence(n, region) { return window.ScopeContours ? window.ScopeContours.nodeRegionEvidence(n, region) : NO_EVIDENCE; }
 
@@ -584,7 +593,6 @@
             <label for="mcRegionFilter" class="sr-only">Show nodes with evidence for a region scope</label>
             <select id="mcRegionFilter" title="Show nodes that declare a region scope or were seen carrying its traffic">${regionFilterOptionsHtml([], filters.regionScope)}</select>
             <div id="mcRegionHint" style="font-size:11px;color:var(--text-muted);margin-top:4px;"></div>
-            <label for="mcScopeContours" title="Mark where each region scope is: a circle of a fixed radius round every repeater configured for the scope or seen carrying its traffic, shrink-wrapped across gaps under 15 km between linked repeaters. Schematic, not measured coverage. Click an area to list its repeaters. Follows the picked region."><input type="checkbox" id="mcScopeContours"> Region contours</label>
             <div id="mcScopeList" class="mc-scope-list" hidden></div>
           </fieldset>
           <fieldset class="mc-section">
@@ -678,7 +686,11 @@
     if (contoursFlag !== null) filters.scopeContours = contoursFlag;
 
     // Shared theme-synced basemap + provider picker (map-tile-providers.js).
-    autoTiles = window.MC_attachAutoTiles(map, { controlPosition: 'topleft' });
+    // Region contours is ticked in the picker's Overlays group.
+    autoTiles = window.MC_attachAutoTiles(map, {
+      controlPosition: 'topleft',
+      pageOverlays: window.ScopeContours ? [window.ScopeContours.menuEntry(filters.scopeContours, setScopeContours, 'Follows the region picked under Region Scope.')] : [],
+    });
 
     // #1689 r1 (adv #4): live re-render when the customizer "hide 1-byte
     // path hops" toggle flips. Before this listener the toggle only took
@@ -920,16 +932,6 @@
     if (scopeOverlayEl) {
       scopeOverlayEl.checked = filters.scopeOverlay;
       scopeOverlayEl.addEventListener('change', e => { filters.scopeOverlay = e.target.checked; localStorage.setItem('meshcore-map-scope-overlay', e.target.checked); renderMarkers(); });
-    }
-    const scopeContoursEl = document.getElementById('mcScopeContours');
-    if (scopeContoursEl) {
-      scopeContoursEl.checked = filters.scopeContours;
-      scopeContoursEl.addEventListener('change', e => {
-        filters.scopeContours = e.target.checked;
-        localStorage.setItem('meshcore-map-scope-contours', filters.scopeContours);
-        if (window.ScopeContours) window.ScopeContours.writeHashFlag(filters.scopeContours);
-        if (reachOverlay) reachOverlay.setVisible(filters.scopeContours);
-      });
     }
     const estimatedEl = document.getElementById('mcEstimated');
     if (estimatedEl) {

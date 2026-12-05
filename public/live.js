@@ -69,10 +69,16 @@
   let matrixMode = localStorage.getItem('live-matrix-mode') === 'true';
   let matrixRain = localStorage.getItem('live-matrix-rain') === 'true';
   let colorByHash = localStorage.getItem('meshcore-color-packets-by-hash') !== 'false';
-  // Region contours (scope-contours.js). The overlay is made once
-  // the map exists; until then the toggle only records the choice.
+  // Region contours (scope-contours.js), ticked in the layers menu's
+  // Overlays group. The overlay is made once the map exists.
   let scopeContoursOn = localStorage.getItem('live-scope-contours') === 'true';
   let reachOverlay = null;
+  function setScopeContours(on) {
+    scopeContoursOn = on;
+    localStorage.setItem('live-scope-contours', on);
+    if (window.ScopeContours) window.ScopeContours.writeHashFlag(on);
+    if (reachOverlay) reachOverlay.setVisible(on);
+  }
   /** Current theme string for hash-color functions. */
   function _liveTheme() { return document.documentElement.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
   let nodeFilterKeys = (localStorage.getItem('live-node-filter') || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -1193,14 +1199,6 @@
           localStorage.setItem('live-favorites-only', showOnlyFavorites);
           applyFavoritesFilter();
         } },
-      { id: 'liveScopeContoursToggle',
-        restore: () => scopeContoursOn,
-        onChange: (v) => {
-          scopeContoursOn = v;
-          localStorage.setItem('live-scope-contours', scopeContoursOn);
-          if (window.ScopeContours) window.ScopeContours.writeHashFlag(scopeContoursOn);
-          if (reachOverlay) reachOverlay.setVisible(scopeContoursOn);
-        } },
       { id: 'liveMultibyteToggle',
         restore: () => multibyteOnly,
         onChange: (v) => {
@@ -1321,8 +1319,6 @@
             <span id="favDesc" class="sr-only">Show only favorited and claimed nodes</span>
             <label><input type="checkbox" id="liveMultibyteToggle" aria-describedby="multibyteDesc"> Multibyte only</label>
             <span id="multibyteDesc" class="sr-only">Show only multibyte (≥2-byte path-hash) packets; hide unreliable single-byte traffic</span>
-            <label><input type="checkbox" id="liveScopeContoursToggle" aria-describedby="scopeContoursDesc"> Region contours</label>
-            <span id="scopeContoursDesc" class="sr-only">Mark where each region scope is, schematically; an area flashes when one of its packets arrives</span>
             <label id="liveGeoFilterLabel" style="display:none"><input type="checkbox" id="liveGeoFilterToggle"> Mesh live area</label>
             </div>
             <div class="live-toggles">
@@ -1590,6 +1586,8 @@
     // after the zoom control.
     _liveAutoTiles = window.MC_attachAutoTiles(map, {
       controlPosition: 'topright',
+      // Region contours is ticked in the picker's Overlays group.
+      pageOverlays: window.ScopeContours ? [window.ScopeContours.menuEntry(scopeContoursOn, setScopeContours, 'An area flashes when one of its packets arrives.')] : [],
       // Keep the picker's list clear of what Live draws over the map's
       // bottom right when it sits below the list: the replay bar, the
       // legend or its toggle, the feed or its show button, a node detail.

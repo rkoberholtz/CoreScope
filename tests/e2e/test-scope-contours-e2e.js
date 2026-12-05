@@ -127,6 +127,16 @@ const EDGES = [
     return null;
   }, scopes);
 
+  // Region contours is an item of the layers menu (Overlays group), which
+  // opens on hover.
+  const MENU_ITEM = '.leaflet-control-layers [data-page-overlay-id="region-contours"]';
+  const contoursChecked = (p = page) => p.$eval(MENU_ITEM + ' input', (el) => el.checked);
+  const toggleContours = async (p = page) => {
+    await p.hover('.leaflet-control-layers');
+    await p.click(MENU_ITEM + ' input');
+    await p.mouse.move(0, 0);
+  };
+
   await page.goto(BASE + '/#/map', { waitUntil: 'load', timeout: 60000 });
   await page.evaluate(() => {
     localStorage.removeItem('meshcore-map-scope-contours');
@@ -138,8 +148,19 @@ const EDGES = [
   await page.waitForSelector('#leaflet-map');
   await page.waitForSelector('.leaflet-marker-icon');
 
+  await step('the layers menu lists Region contours under Overlays; the side panel has no checkbox', async () => {
+    const item = await page.$eval(MENU_ITEM, (el) => ({
+      group: el.closest('fieldset.mc-tile-overlays') ? el.closest('fieldset').querySelector('legend').textContent : null,
+      text: el.textContent.trim(), title: el.title,
+    }));
+    assert(item.group === 'Overlays', 'not in the Overlays group: ' + JSON.stringify(item));
+    assert(item.text === 'Region contours', 'label: ' + item.text);
+    assert(/Schematic, not measured coverage/.test(item.title), 'title: ' + item.title);
+    assert(!(await page.$('#mcScopeContours')), 'the side-panel checkbox is still drawn');
+  });
+
   await step('off by default: no outlines, no list, no neighbor-graph fetch', async () => {
-    assert(!(await page.$eval('#mcScopeContours', (el) => el.checked)), 'toggle checked by default');
+    assert(!(await contoursChecked()), 'toggle checked by default');
     assert((await areas()).length === 0, 'outlines drawn while off');
     assert(await page.$eval('#mcScopeList', (el) => el.hidden), 'scope list shown while off');
     assert(graphCalls === 0, 'neighbor graph fetched while off: ' + graphCalls);
@@ -165,7 +186,7 @@ const EDGES = [
   const KM_LAT = 1 / 111.32;
 
   await step('the toggle draws a filled, outlined path per linked group, a configured-only scope too', async () => {
-    await page.click('#mcScopeContours');
+    await toggleContours();
     await page.waitForSelector('path.mc-scope-area');
     const cls = await areas();
     assert(cls.length === 3, 'areas: ' + cls.join(' | '));
@@ -216,6 +237,13 @@ const EDGES = [
   await step('the choice is stored and written to the URL', async () => {
     assert(await page.evaluate(() => localStorage.getItem('meshcore-map-scope-contours')) === 'true', 'not stored');
     assert(/[?&]contours=1\b/.test(await page.evaluate(() => location.hash)), 'hash: ' + (await page.evaluate(() => location.hash)));
+    assert(await page.evaluate(() => localStorage.getItem('mc-tile-overlays')) === null, 'written to the shared tile overlays');
+  });
+
+  await step('a reload keeps it on, ticked in the menu', async () => {
+    await page.goto(BASE + '/#/map', { waitUntil: 'load' });
+    await page.waitForSelector('path.mc-scope-area');
+    assert(await contoursChecked(), 'menu item unticked after the reload');
   });
 
   await step('areas sit under the markers and never take pointer events', async () => {
@@ -320,17 +348,17 @@ const EDGES = [
   await step('?contours=0 overrides the stored choice; ?contours=1&contoursHide= restores both', async () => {
     await page.goto(BASE + '/#/map?contours=0', { waitUntil: 'load' });
     await page.waitForSelector('.leaflet-marker-icon');
-    assert(!(await page.$eval('#mcScopeContours', (el) => el.checked)), 'checked despite contours=0');
+    assert(!(await contoursChecked()), 'checked despite contours=0');
     assert((await areas()).length === 0, 'outlines drawn despite contours=0');
     await page.goto(BASE + '/#/map?contours=1&contoursHide=sf', { waitUntil: 'load' });
     await page.waitForSelector('path.mc-scope-area');
-    assert(await page.$eval('#mcScopeContours', (el) => el.checked), 'unchecked despite contours=1');
+    assert(await contoursChecked(), 'unchecked despite contours=1');
     assert((await areas()).length === 2, 'contoursHide=sf not applied: ' + (await areas()).join(' | '));
     await page.click('#mcScopeList [data-scope-all]');
   });
 
   await step('the toggle off removes the outlines and the list', async () => {
-    await page.click('#mcScopeContours');
+    await toggleContours();
     await page.waitForFunction(() => !document.querySelector('path.mc-scope-area'));
     assert(await page.$eval('#mcScopeList', (el) => el.hidden), 'list still shown');
     assert(!/[?&]contours=/.test(await page.evaluate(() => location.hash)), 'contours param left in the URL');
@@ -340,7 +368,8 @@ const EDGES = [
     await page.goto(BASE + '/#/live?contours=1&lat=37.785&lon=-122.35&zoom=11', { waitUntil: 'load' });
     await page.waitForSelector('#liveMap');
     await page.waitForSelector('path.mc-scope-area');
-    assert(await page.$eval('#liveScopeContoursToggle', (el) => el.checked), 'live toggle unchecked');
+    assert(await contoursChecked(), 'live menu item unticked');
+    assert(!(await page.$('#liveScopeContoursToggle')), 'the legend checkbox is still drawn');
     assert((await areas()).length === 3, 'live outlines: ' + (await areas()).join(' | '));
     const legend = await page.$eval('#liveScopeList', (el) => ({ hidden: el.hidden, text: el.textContent }));
     assert(!legend.hidden && /#south-bay/.test(legend.text), 'legend list: ' + JSON.stringify(legend));

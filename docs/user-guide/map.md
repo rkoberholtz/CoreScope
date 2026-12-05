@@ -97,7 +97,7 @@ Click a node marker, then click **Show Route** in the popup to see the paths pac
 
 ## Region contours
 
-**Region contours** marks where each MeshCore region scope is. Turn it on under **Region Scope** in the map controls. Each scope gets one coloured area, drawn around the repeaters that belong to it.
+**Region contours** marks where each MeshCore region scope is. Turn it on in the layers menu (hover the stacked-squares button under the zoom buttons), under **Overlays**. The list of scopes then appears under **Region Scope** in the map controls, and the region picked there narrows the areas to one scope. Each scope gets one coloured area, drawn around the repeaters that belong to it.
 
 The area is schematic. It shows which repeaters carry a scope and which of them hear each other. It is not a coverage map: CoreScope doesn't know how far a repeater's signal really carries.
 
