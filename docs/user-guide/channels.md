@@ -31,7 +31,7 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 ## Tunes (meshseq)
 
-[meshseq](https://github.com/gurton-thego/meshseq), by gurton-thego, fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. When a whole message is one tune, CoreScope draws it as a small player:
+[meshseq](https://github.com/gurton-thego/meshseq), by [gurton-thego](https://github.com/gurton-thego), fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. When a whole message is one tune, CoreScope draws it as a small player:
 
 - **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
 - **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
