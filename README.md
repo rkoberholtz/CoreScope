@@ -41,9 +41,10 @@ What the fork adds:
   `+owner` build's commit to that owner's fork.
 - **meshseq tunes** (branch: `feat/meshseq`): plays
   [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
-  [gurton-thego](https://github.com/gurton-thego), inside channel messages. A message that is one whole tune
-  becomes a small player (Play/Stop, Loop, length, tempo, voices) in Channels
-  and the Packets detail pane, and reads `[Tune]` in the channel list. The
+  [gurton-thego](https://github.com/gurton-thego), inside channel messages.
+  A tune, alone or inside other text, becomes a small player (Play/Stop,
+  Loop, length, tempo, voices) in Channels and the Packets detail pane, and
+  reads `[Tune]` in the channel list. The
   `sq1:` text is hidden behind a Text button, with Copy, to send it again.
   Nothing plays until you click; the player loads only when a tune is on
   screen. Uses code
