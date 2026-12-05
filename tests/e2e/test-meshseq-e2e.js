@@ -1,0 +1,174 @@
+/**
+ * meshseq tunes (public/meshseq.js) in Channels and the Packets detail pane.
+ *
+ * Needs the fixture server with test-fixtures/meshseq/e2e-seed.sql applied:
+ * #meshseq-e2e holds a plain message (Dave), the ringtone demo (Eve), the
+ * traveler demo (Frank), a cut-off sq1 that must stay text (Grace) and the
+ * loop-flag vector (Heidi). Real Web Audio in Chromium; SQ1.play and SQ1.stop
+ * are wrapped to count calls.
+ *
+ * Usage: BASE_URL=http://localhost:13581 node tests/e2e/test-meshseq-e2e.js
+ */
+'use strict';
+const { chromium } = require('playwright');
+
+const BASE = process.env.BASE_URL || 'http://localhost:13581';
+const CHANNEL_URL = BASE + '/#/channels/' + encodeURIComponent('#meshseq-e2e');
+
+let passed = 0, failed = 0;
+async function step(name, fn) {
+  try { await fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { failed++; console.error('  ✗ ' + name + ': ' + e.message); }
+}
+function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
+
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
+
+  console.log('\n=== meshseq tunes E2E against ' + BASE + ' ===');
+
+  // The player of the message sent by `sender`, as data.
+  const playerOf = (sender) => page.evaluate((who) => {
+    const msg = Array.from(document.querySelectorAll('.ch-msg')).find((m) => m.querySelector('.ch-msg-sender').textContent.trim() === who);
+    if (!msg) return null;
+    const p = msg.querySelector('.sq1-player');
+    return {
+      player: !!p,
+      bubble: msg.querySelector('.ch-msg-bubble').textContent.trim(),
+      info: p ? p.querySelector('.sq1-info').textContent : null,
+      playing: p ? p.classList.contains('sq1-playing') : null,
+      pressed: p ? p.querySelector('.sq1-toggle').getAttribute('aria-pressed') : null,
+      label: p ? p.querySelector('.sq1-toggle').getAttribute('aria-label') : null,
+      loop: p ? p.querySelector('.sq1-loop').getAttribute('aria-pressed') : null,
+      disabled: p ? p.querySelector('.sq1-toggle').disabled : null,
+    };
+  }, sender);
+  const click = (sender, action) => page.evaluate(({ who, act }) => {
+    const msg = Array.from(document.querySelectorAll('.ch-msg')).find((m) => m.querySelector('.ch-msg-sender').textContent.trim() === who);
+    msg.querySelector('.sq1-player [data-sq1-action="' + act + '"]').click();
+  }, { who: sender, act: action });
+
+  await step('a channel without tunes never loads the player', async () => {
+    await page.goto(BASE + '/#/channels/' + encodeURIComponent('#wardriving'), { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.ch-msg', { timeout: 10000 });
+    const s = await page.evaluate(() => ({ helper: typeof window.MeshSeq, player: typeof window.SQ1,
+      scripts: document.querySelectorAll('script[src*="meshseq-"]').length, ui: document.querySelectorAll('.sq1-player').length }));
+    assert(s.helper === 'object', 'meshseq.js not loaded');
+    assert(s.player === 'undefined' && s.scripts === 0 && s.ui === 0, JSON.stringify(s));
+  });
+
+  await page.goto(CHANNEL_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 3, null, { timeout: 15000 });
+  // Count what the page asks of the player.
+  await page.evaluate(() => {
+    window.__sq1 = { play: 0, stop: 0 };
+    const p = window.SQ1.play, s = window.SQ1.stop;
+    window.SQ1.play = function () { window.__sq1.play++; return p.apply(this, arguments); };
+    window.SQ1.stop = function () { window.__sq1.stop++; return s.apply(this, arguments); };
+  });
+
+  await step('three tunes become players with their length, tempo and voices', async () => {
+    const eve = await playerOf('Eve');
+    assert(eve.player && eve.info === '0:03 · 115 bpm · 1 voice', JSON.stringify(eve));
+    assert(eve.label === 'Play tune' && eve.pressed === 'false' && !eve.disabled, JSON.stringify(eve));
+    const frank = await playerOf('Frank');
+    assert(frank.player && / bpm · \d+ voices?/.test(frank.info), JSON.stringify(frank));
+    assert((await playerOf('Heidi')).loop === 'true', 'the loop-flag tune does not start with Loop on');
+    assert((await playerOf('Eve')).loop === 'false', 'a tune without the flag starts with Loop on');
+  });
+
+  await step('the text stays under the player, and the player loaded once', async () => {
+    const eve = await playerOf('Eve');
+    assert(eve.bubble.includes('sq1:#fKAyc7W0pXd1Em&+"uJPY"'), eve.bubble);
+    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-d87f75d7/sq1-player.js"]').length);
+    assert(n === 1, 'player script tags: ' + n);
+  });
+
+  await step('a cut-off tune and plain text stay text', async () => {
+    const grace = await playerOf('Grace');
+    assert(grace && !grace.player && grace.bubble.startsWith('sq1:'), JSON.stringify(grace));
+    const dave = await playerOf('Dave');
+    assert(dave && !dave.player && dave.bubble === 'plain text next to the tunes', JSON.stringify(dave));
+  });
+
+  await step('Play starts the tune: real audio running, the button shows Stop', async () => {
+    await click('Eve', 'toggle');
+    await page.waitForFunction(() => window.__sq1.play > 0, null, { timeout: 5000 });
+    const eve = await playerOf('Eve');
+    assert(eve.playing && eve.pressed === 'true' && eve.label === 'Stop tune', JSON.stringify(eve));
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"'));
+  });
+
+  await step('one tune at a time: playing another stops the first', async () => {
+    const stops = await page.evaluate(() => window.__sq1.stop);
+    await click('Frank', 'toggle');
+    await page.waitForFunction(() => window.__sq1.play > 1, null, { timeout: 5000 });
+    assert(!(await playerOf('Eve')).playing, 'Eve still playing');
+    assert((await playerOf('Frank')).playing, 'Frank not playing');
+    assert(await page.evaluate((n) => window.__sq1.stop === n + 1, stops), 'the first tune was not stopped');
+  });
+
+  await step('redrawing the list (new messages) keeps the playing state', async () => {
+    await page.evaluate(() => window._channelsRefreshMessagesForTest && window._channelsRefreshMessagesForTest());
+    await page.waitForTimeout(500);
+    const frank = await playerOf('Frank');
+    assert(frank.playing && frank.label === 'Stop tune', JSON.stringify(frank));
+  });
+
+  await step('Loop toggles, and Stop stops', async () => {
+    await click('Frank', 'loop');
+    assert((await playerOf('Frank')).loop === 'true');
+    await click('Frank', 'toggle');
+    assert(!(await playerOf('Frank')).playing);
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
+  });
+
+  await step('a click on a player does not open the sender or change the page', async () => {
+    const url = page.url();
+    await click('Eve', 'toggle');
+    await page.waitForTimeout(200);
+    assert(page.url() === url, page.url());
+    assert(!(await page.$('#chNodePanel.open, .ch-node-panel.open')), 'node panel opened');
+  });
+
+  await step('leaving the page stops the tune', async () => {
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() !== null), 'not playing before navigating');
+    await page.goto(BASE + '/#/packets', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(300);
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === null), 'still playing after navigating');
+  });
+
+  await step('Packets detail: "Eve:" and the player, which plays', async () => {
+    const hash = await page.evaluate(async () => {
+      const r = await fetch('/api/channels/' + encodeURIComponent('#meshseq-e2e') + '/messages?limit=50');
+      const d = await r.json();
+      const m = (d.messages || []).find((x) => x.sender === 'Eve');
+      return m && m.packetHash;
+    });
+    assert(hash, 'no packet hash for Eve');
+    await page.goto(BASE + '/#/packets/' + hash, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.detail-message .sq1-player:not(.sq1-loading)', { timeout: 15000 });
+    const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent, info: el.querySelector('.sq1-info').textContent }));
+    assert(/Eve:/.test(d.text) && d.info === '0:03 · 115 bpm · 1 voice', JSON.stringify(d));
+    await page.click('.detail-message .sq1-toggle');
+    await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
+    await page.click('.detail-message .sq1-toggle');
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
+  });
+
+  await step('no page errors', async () => {
+    assert(pageErrors.length === 0, pageErrors.join(' | '));
+  });
+
+  await browser.close();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

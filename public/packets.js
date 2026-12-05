@@ -3947,6 +3947,9 @@
       });
     });
 
+    // A meshseq tune: its player in the message box (meshseq.js).
+    if (window.MeshSeq) window.MeshSeq.drawDetail(panel, decoded);
+
     // Wire up copy link button
     const copyLinkBtn = panel.querySelector('.copy-link-btn');
     if (copyLinkBtn) {

@@ -2368,6 +2368,9 @@
         displayText = '<span class="ch-reply-target" style="color:' + senderColor + '">@' +
           escapeHtml(replyTarget) + '</span> ' + displayText;
       }
+      // A meshseq tune (meshseq.js) is drawn as its player instead.
+      const tuneHtml = window.MeshSeq && window.MeshSeq.html(rawBody);
+      if (tuneHtml) displayText = tuneHtml;
 
       const tsDate = msg.timestamp ? new Date(msg.timestamp) : null;
       const time = tsDate ? tsDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
