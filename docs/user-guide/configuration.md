@@ -163,7 +163,7 @@ The settings of the earlier reach model (`mapDefaults.antennaHeights`, `mapDefau
 
 A value out of range is ignored, and that setting keeps its default.
 
-**If the areas look too big.** The defaults catch the most known receptions, but that's measured at the nodes that heard each repeater, which are mostly rooftop repeaters and observers: they hear past ridges that someone on the ground doesn't. If you know where coverage really ends, try `reachRule: "first"` and a smaller `marginKm` first, then a lower `budgetPercentile` and `receiverHeightM: 2`. `node scripts/validate-reach.js <your instance> --rule first --margin 0.5` shows what each setting costs in known receptions. Since that check only counts receptions outside the drawn area, never area drawn where nobody listens, a more conservative setting always scores lower there.
+**If the areas look too big or too small.** The octagons are a schematic size, not measured coverage. Lower `radiusKm` to draw every area tighter, or give the repeaters you know about their own radius in `radii`: a small one for a site in a valley, a large one for a hilltop. `tubeWidthKm` only changes the bands between linked repeaters, not how far an area reaches.
 
 ## Region names
 
