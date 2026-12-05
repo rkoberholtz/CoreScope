@@ -35,7 +35,10 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 - **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
 - **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
-- The line beside the buttons gives its length, tempo, voices and whether it has drums. The text stays underneath, so you can still copy it.
+- The line beside the buttons gives its length, tempo, voices and whether it has drums.
+- **Text** shows the `sq1:` text, hidden at first, with **Copy** to put it on the clipboard so you can send the tune again. Over plain `http://` the browser may not allow copying; the text is then selected, ready for Ctrl+C.
+
+In the channel list, a tune's preview reads **[Tune]**.
 
 One tune plays at a time: starting another stops the first, and leaving the page stops it. A message that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
 
