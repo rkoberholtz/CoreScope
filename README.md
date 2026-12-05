@@ -39,6 +39,14 @@ What the fork adds:
 - **Fork-aware version links** (branch: `feat/fork-version-links`): the Perf
   page links a `git describe` version to the upstream release it's based on, and a
   `+owner` build's commit to that owner's fork.
+- **meshseq tunes** (branch: `feat/meshseq`): plays
+  [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
+  gurton-thego, inside channel messages. A message that is one whole tune
+  becomes a small player (Play/Stop, Loop, length, tempo, voices) in Channels
+  and the Packets detail pane, with the text kept underneath; nothing plays
+  until you click. The sound is meshseq's own reference player, vendored
+  unchanged and loaded only when a tune is on screen. See
+  [Tunes (meshseq)](docs/user-guide/channels.md#tunes-meshseq).
 - **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
   (branch: `feat/mcoimg`): upstream pull request
   [#2557](https://github.com/Kpa-clawbot/CoreScope/pull/2557), carried here
