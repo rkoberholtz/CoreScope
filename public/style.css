@@ -6474,7 +6474,12 @@ path.mc-scope-area.is-hovered { stroke-width: 3; stroke-opacity: 1; fill-opacity
 }
 .sq1-title { font-weight: var(--fw-semibold); }
 .sq1-info { color: var(--text-muted); font-size: var(--fs-sm); }
+.sq1-text { display: flex; align-items: flex-start; gap: 8px; }
+.sq1-text[hidden] { display: none; }
+.sq1-text-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-border); }
 .sq1-code {
+  flex: 1; min-width: 0;
   font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-muted);
   overflow-wrap: anywhere; word-break: break-all; user-select: all;
 }
+.sq1-copy { flex: none; }

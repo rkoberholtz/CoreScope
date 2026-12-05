@@ -28,7 +28,10 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     executablePath: process.env.CHROMIUM_PATH || undefined,
     args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  // localhost is a secure context: Copy uses the Clipboard API, which the test reads back.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+  const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
@@ -49,6 +52,9 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
       label: p ? p.querySelector('.sq1-toggle').getAttribute('aria-label') : null,
       loop: p ? p.querySelector('.sq1-loop').getAttribute('aria-pressed') : null,
       disabled: p ? p.querySelector('.sq1-toggle').disabled : null,
+      textShown: p ? !p.querySelector('.sq1-text').hidden && p.querySelector('.sq1-code').offsetParent !== null : null,
+      textExpanded: p ? p.querySelector('.sq1-text-btn').getAttribute('aria-expanded') : null,
+      code: p ? p.querySelector('.sq1-code').textContent : null,
     };
   }, sender);
   const click = (sender, action) => page.evaluate(({ who, act }) => {
@@ -85,11 +91,38 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert((await playerOf('Eve')).loop === 'false', 'a tune without the flag starts with Loop on');
   });
 
-  await step('the text stays under the player, and the player loaded once', async () => {
+  await step('the text is hidden at first, and the player loaded once', async () => {
     const eve = await playerOf('Eve');
-    assert(eve.bubble.includes('sq1:#fKAyc7W0pXd1Em&+"uJPY"'), eve.bubble);
+    assert(eve.textShown === false && eve.textExpanded === 'false', JSON.stringify(eve));
+    assert(eve.code === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', eve.code);
     const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-d87f75d7/sq1-player.js"]').length);
     assert(n === 1, 'player script tags: ' + n);
+  });
+
+  await step('Text shows it; it stays open across a redraw; Copy copies it exactly', async () => {
+    await click('Eve', 'text');
+    let eve = await playerOf('Eve');
+    assert(eve.textShown === true && eve.textExpanded === 'true', JSON.stringify(eve));
+    assert((await playerOf('Frank')).textShown === false, 'another tune opened too');
+    await page.evaluate(() => window._channelsRefreshMessagesForTest && window._channelsRefreshMessagesForTest());
+    await page.waitForTimeout(500);
+    assert((await playerOf('Eve')).textShown === true, 'closed by the redraw');
+    await click('Eve', 'copy');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.sq1-copy')).some((b) => b.textContent === 'Copied'), null, { timeout: 3000 });
+    const clip = await page.evaluate(() => navigator.clipboard.readText());
+    assert(clip === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', 'clipboard: ' + clip);
+    await click('Eve', 'text');
+    eve = await playerOf('Eve');
+    assert(eve.textShown === false && eve.textExpanded === 'false', 'not hidden again');
+  });
+
+  await step('the channel list previews the last tune as [Tune]', async () => {
+    const row = await page.evaluate(() => {
+      const r = Array.from(document.querySelectorAll('.ch-item, .ch-row')).find((x) => x.textContent.includes('#meshseq-e2e'));
+      const p = r && r.querySelector('.ch-item-preview, .ch-row-preview');
+      return p ? p.textContent.trim() : null;
+    });
+    assert(row === 'Heidi: [Tune]', 'preview: ' + row);
   });
 
   await step('a cut-off tune and plain text stay text', async () => {
@@ -156,8 +189,11 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(hash, 'no packet hash for Eve');
     await page.goto(BASE + '/#/packets/' + hash, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.detail-message .sq1-player:not(.sq1-loading)', { timeout: 15000 });
-    const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent, info: el.querySelector('.sq1-info').textContent }));
-    assert(/Eve:/.test(d.text) && d.info === '0:03 · 115 bpm · 1 voice', JSON.stringify(d));
+    const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent, info: el.querySelector('.sq1-info').textContent,
+      hidden: el.querySelector('.sq1-text').hidden }));
+    assert(/Eve:/.test(d.text) && d.info === '0:03 · 115 bpm · 1 voice' && d.hidden === true, JSON.stringify(d));
+    await page.click('.detail-message .sq1-text-btn');
+    assert(await page.$eval('.detail-message .sq1-text', (el) => !el.hidden), 'Text did not open in the detail pane');
     await page.click('.detail-message .sq1-toggle');
     await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
     await page.click('.detail-message .sq1-toggle');

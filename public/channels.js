@@ -1545,7 +1545,7 @@
           if (isFirstObservation) ch.messageCount = (ch.messageCount || 0) + 1;
           ch.lastActivityMs = Date.now();
           ch.lastSender = sender;
-          ch.lastMessage = truncate(displayText, 100);
+          ch.lastMessage = truncate(tunePreview(displayText), 100);
           channelListDirty = true;
         } else if (isFirstObservation) {
           // New channel we haven't seen
@@ -1555,7 +1555,7 @@
             messageCount: 1,
             lastActivityMs: Date.now(),
             lastSender: sender,
-            lastMessage: truncate(displayText, 100),
+            lastMessage: truncate(tunePreview(displayText), 100),
           });
           channelListDirty = true;
         }
@@ -1751,6 +1751,11 @@
     if (panel) panel.remove();
   }
 
+  // A meshseq tune reads '[Tune]' in the channel list (meshseq.js).
+  function tunePreview(text) {
+    return window.MeshSeq && text ? window.MeshSeq.previewText(text) : text;
+  }
+
   async function loadChannels(silent) {
     try {
       const rp = RegionFilter.getRegionParam();
@@ -1762,6 +1767,7 @@
       const data = await api('/channels' + qs, { ttl: CLIENT_TTL.channels });
       const fresh = (data.channels || []).map(ch => {
         ch.lastActivityMs = ch.lastActivity ? new Date(ch.lastActivity).getTime() : 0;
+        ch.lastMessage = tunePreview(ch.lastMessage);
         return ch;
       });
       // #2095 — carry client-only state across the replacement, then re-derive

@@ -32,7 +32,7 @@ function test(name, fn) {
 
 // A sandbox with the player loaded (as the browser has it after load()), a
 // window that records listeners, captured intervals and a fake AudioContext.
-function sandbox() {
+function sandbox(extra) {
   const listeners = {};
   const intervals = [];
   const calls = { play: [], stop: [], fit: 0 };
@@ -45,10 +45,12 @@ function sandbox() {
   const ctx = {
     console, Map, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite,
     AudioContext: FakeAudioContext,
+    setTimeout: () => 0,
     setInterval: (fn) => { intervals.push(fn); return intervals.length; },
     clearInterval: (id) => { intervals[id - 1] = null; },
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
   };
+  Object.assign(ctx, extra || {});
   ctx.window = ctx;
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -150,6 +152,28 @@ test('the markup escapes the text', () => {
   assert.strictEqual(code.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'), SQ1.cleanText(t));
 });
 
+test('the text is hidden behind Text; opening it survives a redraw, navigation closes it', () => {
+  const s = sandbox();
+  const key = s.MS.detect(RINGTONE);
+  let h = s.MS.html(RINGTONE);
+  assert.ok(h.includes('<div class="sq1-text" hidden>') && h.includes('data-sq1-action="text" aria-expanded="false"'), h);
+  assert.ok(h.includes('data-sq1-action="copy"'), 'no Copy button');
+  s.MS.setText(key, true);
+  h = s.MS.html(RINGTONE);
+  assert.ok(h.includes('<div class="sq1-text">') && h.includes('aria-expanded="true"'), 'not open after setText: ' + h);
+  assert.ok(!s.MS.html(TUNES[0].text).includes('aria-expanded="true"'), 'another tune opened too');
+  s.fire('hashchange');
+  assert.ok(s.MS.html(RINGTONE).includes('<div class="sq1-text" hidden>'), 'still open after navigating');
+});
+
+test('previewText: [Tune] for a tune, the text otherwise', () => {
+  const { MS } = sandbox();
+  assert.strictEqual(MS.previewText(RINGTONE), '[Tune]');
+  assert.strictEqual(MS.previewText(TUNES.find((v) => v.name === 'phone-mangled text').text), '[Tune]');
+  assert.strictEqual(MS.previewText('hello ' + RINGTONE), 'hello ' + RINGTONE);
+  assert.strictEqual(MS.previewText('Mon 67F Light Rain'), 'Mon 67F Light Rain');
+});
+
 test('detailHtml: "Sender:" and the player for a channel message, null otherwise', () => {
   const { MS } = sandbox();
   const h = MS.detailHtml({ text: 'Eve <x>: ' + RINGTONE, sender: 'Eve <x>' });
@@ -236,6 +260,49 @@ test('without the player loaded: the player shows loading, disabled', () => {
     s.MS.stop();
     assert.strictEqual(await p, false);
     assert.strictEqual(s.calls.play.length, 0);
+  });
+
+  // A Copy button next to its code, in a stub document that records selection.
+  function copyStubs(execOk) {
+    const sel = { ranges: [], removeAllRanges() { this.ranges = []; }, addRange(r) { this.ranges.push(r); } };
+    const code = { className: 'sq1-code' };
+    const btn = { textContent: 'Copy', parentNode: { querySelector: (q) => (q === '.sq1-code' ? code : null) } };
+    const document = {
+      execCalls: 0,
+      createRange: () => ({ node: null, selectNodeContents(n) { this.node = n; } }),
+      execCommand(cmd) { this.execCalls++; return cmd === 'copy' && execOk; },
+    };
+    return { sel, code, btn, document, getSelection: () => sel };
+  }
+
+  atest('Copy: the Clipboard API in a secure context', async () => {
+    const written = [];
+    const st = copyStubs(false);
+    const s = sandbox({ isSecureContext: true, navigator: { clipboard: { writeText: (t) => { written.push(t); return Promise.resolve(); } } },
+      document: st.document, getSelection: st.getSelection });
+    const key = s.MS.detect('  ' + RINGTONE);
+    assert.strictEqual(await s.MS.copy(key, st.btn), 'copied');
+    assert.deepStrictEqual(written, ['sq1:#fKAyc7W0pXd1Em&+"uJPY"']);
+    assert.strictEqual(st.btn.textContent, 'Copied');
+    assert.strictEqual(st.document.execCalls, 0);
+  });
+
+  atest('Copy over plain http: selects the text and uses the copy command', async () => {
+    const st = copyStubs(true);
+    const s = sandbox({ isSecureContext: false, navigator: {}, document: st.document, getSelection: st.getSelection });
+    assert.strictEqual(await s.MS.copy(s.MS.detect(RINGTONE), st.btn), 'copied');
+    assert.strictEqual(st.sel.ranges.length, 1);
+    assert.strictEqual(st.sel.ranges[0].node, st.code, 'the code was not selected');
+    assert.strictEqual(st.btn.textContent, 'Copied');
+  });
+
+  atest('Copy refused everywhere: the text stays selected for Ctrl+C', async () => {
+    const st = copyStubs(false);
+    const s = sandbox({ isSecureContext: true, navigator: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      document: st.document, getSelection: st.getSelection });
+    assert.strictEqual(await s.MS.copy(s.MS.detect(RINGTONE), st.btn), 'selected');
+    assert.strictEqual(st.sel.ranges[0].node, st.code);
+    assert.strictEqual(st.btn.textContent, 'Selected: press Ctrl+C');
   });
 
   atest('perf: detection over 10,000 ordinary messages and 1,000 tunes', async () => {
