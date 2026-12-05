@@ -772,7 +772,20 @@
     return off;
   }
 
+  // The Region contours item for the layers menu's Overlays group
+  // (MC_attachAutoTiles opts.pageOverlays). The page keeps the state:
+  // onChange(on) stores it and shows or hides the overlay. note is added to
+  // the hover text.
+  var MENU_TITLE = 'Mark where each region scope is: a circle of a fixed radius round every repeater ' +
+    'configured for the scope or seen carrying its traffic, shrink-wrapped across gaps under 15 km ' +
+    'between linked repeaters. Schematic, not measured coverage. Click an area to list its repeaters.';
+  function menuEntry(on, onChange, note) {
+    return { id: 'region-contours', label: 'Region contours', title: MENU_TITLE + (note ? ' ' + note : ''),
+      on: !!on, onChange: onChange };
+  }
+
   window.ScopeContours = {
+    menuEntry: menuEntry,
     hashFlag: hashFlag,
     hiddenFromHash: hiddenFromHash,
     writeHashFlag: writeHashFlag,

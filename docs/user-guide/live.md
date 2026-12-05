@@ -71,7 +71,7 @@ Each packet type has a color and icon:
 - **Favorites only** — show only packets from your claimed nodes
 - **Multibyte only** — show only multibyte (≥2-byte path-hash) packets and hide single-byte traffic. Single-byte path hashes collide heavily at scale, so their paths are unreliable; enable this for a cleaner, more trustworthy live picture. Off by default; the choice is remembered.
 - **Matrix mode** — visual effect overlay (just for fun)
-- **Region contours** — mark where each region scope is; an area flashes when one of its packets arrives. The scope list sits in the legend under **Region Scopes**. See [Region contours](map.md#region-contours) for how areas are drawn and what they need.
+- **Region contours** — mark where each region scope is; an area flashes when one of its packets arrives. Turn it on in the layers menu (top right, under the zoom buttons), under **Overlays**. The scope list sits in the legend under **Region Scopes**. See [Region contours](map.md#region-contours) for how areas are drawn and what they need.
 
 ## Tips
 

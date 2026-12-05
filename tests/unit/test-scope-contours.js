@@ -45,7 +45,7 @@ console.log('\n=== scope-contours.js: API ===');
 
 test('exposes its API, and nothing of the old reach model', () => {
   assert.ok(SC, 'window.ScopeContours not defined');
-  for (const fn of ['normRegion', 'nodeRegionEvidence', 'groupNodesByScope', 'memberLinks', 'linkedGroups', 'areaNote', 'colorsFor', 'createPulser', 'createOverlay', 'mountScopeList', 'hashFlag', 'hiddenFromHash']) {
+  for (const fn of ['normRegion', 'nodeRegionEvidence', 'groupNodesByScope', 'memberLinks', 'linkedGroups', 'areaNote', 'colorsFor', 'createPulser', 'createOverlay', 'mountScopeList', 'hashFlag', 'hiddenFromHash', 'menuEntry']) {
     assert.strictEqual(typeof SC[fn], 'function', fn + ' not exported');
   }
   for (const gone of ['linkReach', 'lobeOf', 'reachFor', 'shapeFor', 'scopeHull', 'wrapShapes', 'contourShapes', 'mountViewPicker', 'viewFromHash', 'views']) {
@@ -266,6 +266,18 @@ test('colorsFor: up to eight scopes all differ; more share each colour as evenly
 });
 
 console.log('\n=== scope-contours.js: deep link ===');
+
+test('menuEntry is the Region contours item of the layers menu', () => {
+  const calls = [];
+  const e = SC.menuEntry(1, (on) => calls.push(on), 'Extra note.');
+  assert.strictEqual(e.id, 'region-contours');
+  assert.strictEqual(e.label, 'Region contours');
+  assert.strictEqual(e.on, true);
+  assert.ok(/^Mark where each region scope is: .*Schematic, not measured coverage\. .* Extra note\.$/.test(e.title), e.title);
+  e.onChange(false);
+  assert.deepStrictEqual(calls, [false]);
+  assert.ok(!/undefined/.test(SC.menuEntry(false, () => {}).title), 'missing note printed');
+});
 
 test('hashFlag reads ?contours=, null when absent', () => {
   assert.strictEqual(SC.hashFlag('#/map?contours=1'), true);

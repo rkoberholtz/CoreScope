@@ -391,7 +391,9 @@ async function makePage(opts) {
   // depends on them (index.html load order).
   ctx.window.MC_isDarkTheme = () => false;
   ctx.window.MC_resolveTile = () => ({ type: 'light', id: null, url: 'https://tiles.example/{z}/{x}/{y}.png', attribution: 'test', maxZoom: 19, refUrl: null, invertFilter: null });
-  ctx.window.MC_attachAutoTiles = () => ({ group: {}, sync() {}, destroy() {} });
+  // Keeps the options, so a test can find the page's layers-menu items.
+  let attachOpts = null;
+  ctx.window.MC_attachAutoTiles = (_map, o) => { attachOpts = o; return { group: {}, sync() {}, destroy() {} }; };
   for (const k of Object.keys(ctx.window)) ctx[k] = ctx.window[k];
   vm.runInContext(fs.readFileSync('public/map.js', 'utf8'), ctx);
   for (const k of Object.keys(ctx.window)) ctx[k] = ctx.window[k];
@@ -404,6 +406,7 @@ async function makePage(opts) {
 
   return {
     stored, el: getEl, internals: ctx.window.__meshcoreMapInternals,
+    pageOverlays: () => (attachOpts && attachOpts.pageOverlays) || [],
     // Markers created since load, or since the last markRender().
     markers: () => markers.slice(),
     markRender: () => { markers.length = 0; },
@@ -504,9 +507,21 @@ async function atest(name, fn) {
     const p = await makePage({ nodes: RENDER_NODES, observers: [], noContours: true, stored: { 'meshcore-map-region-filter': 'be' } });
     assert.strictEqual(p.el('mcRegionChipText').textContent, 'Region: #be');
     assert.deepStrictEqual(markerNames(p.markers()), [], 'nodes matched a region with no region helpers loaded');
-    p.el('mcScopeContours').checked = true;
-    p.el('mcScopeContours').fire('change');
+    assert.strictEqual(p.pageOverlays().length, 0, 'Region contours offered without scope-contours.js');
+  });
+
+  await atest('Region contours is an item of the layers menu; ticking it stores the choice', async () => {
+    const p = await makePage({ nodes: RENDER_NODES, observers: [] });
+    const items = p.pageOverlays();
+    assert.strictEqual(items.length, 1);
+    assert.strictEqual(JSON.stringify([items[0].id, items[0].label, items[0].on]), '["region-contours","Region contours",false]');
+    assert.ok(/Follows the region picked under Region Scope/.test(items[0].title), 'title: ' + items[0].title);
+    items[0].onChange(true);
     assert.strictEqual(p.internals.filters.scopeContours, true);
+    assert.strictEqual(p.stored['meshcore-map-scope-contours'], 'true');
+    items[0].onChange(false);
+    assert.strictEqual(p.internals.filters.scopeContours, false);
+    assert.strictEqual(p.stored['meshcore-map-scope-contours'], 'false');
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);
