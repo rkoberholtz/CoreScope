@@ -7,12 +7,17 @@
  * can be sent again. Used by Channels (and its list preview, '[Tune]') and the
  * Packets detail pane.
  *
- * - Detection is one linear string check, so ordinary messages cost nothing:
- *   the whole message must be `sq1:` + basE91, after the same cleanup the
- *   reference player applies (curly quotes, "…", whitespace and invisible
- *   characters), at most MAX_LEN characters.
- * - The reference player (vendored, ~58 KB) loads only when such a message is
- *   on screen. A message that doesn't decode keeps its text, with no controls.
+ * - Finding tunes starts with one indexOf('sq1:'), so ordinary messages cost
+ *   nothing. A message that is one whole tune is cleaned the way the reference
+ *   player does (curly quotes, "…", whitespace and invisible characters).
+ *   Inside other text, a tune runs from `sq1:` to the next whitespace or the
+ *   end of the message, taken literally: the format has no end marker and
+ *   basE91 includes . , ! ? ) ", so punctuation typed straight after a tune is
+ *   part of it (trimming would break real tunes ending in those). basE91 only,
+ *   at most MAX_LEN characters, MAX_TUNES per message.
+ * - The reference player (vendored, ~58 KB) loads only when a tune is on
+ *   screen. A tune that doesn't decode stays as its text, with no controls;
+ *   the text around a tune is formatted by the caller.
  * - Sound only on a click. One tune at a time: starting one stops another, and
  *   any navigation (hashchange) stops it. Channels redraws its whole list on
  *   each new message, so the state lives here, the markup is re-derived from
@@ -24,6 +29,8 @@
 
   var PREFIX = 'sq1:';
   var MAX_LEN = 512;
+  var MAX_SCAN = MAX_LEN * 8; // longer messages are not scanned
+  var MAX_TUNES = 4;
   var CACHE_MAX = 64;
   var VENDOR_DIR = 'vendor/meshseq-d87f75d7/';
   var PLAYER_FILE = 'sq1-player.js';
@@ -50,6 +57,50 @@
     var c = cleanText(t);
     if (c.length <= PREFIX.length || c.length > MAX_LEN) return null;
     return B91_BODY.test(c.slice(PREFIX.length)) ? c : null;
+  }
+
+  // A whitespace-free token inside other text: its cleaned key, or null.
+  function tokenKey(raw) {
+    var c = cleanText(raw);
+    if (c.slice(0, PREFIX.length) !== PREFIX || c.length <= PREFIX.length + 3 || c.length > MAX_LEN) return null;
+    return B91_BODY.test(c.slice(PREFIX.length)) ? c : null;
+  }
+
+  /**
+   * The tunes in a message, in order: [{start, end, key, raw}], where
+   * text.slice(start, end) is the tune as written (raw) and key its cleaned
+   * form. Each `sq1:` token runs to the next whitespace. A message that
+   * starts with a tune and has whitespace in it may be one tune a phone split
+   * (meshseq's cleanup removes whitespace): it is taken whole only when the
+   * player is loaded, its first token doesn't decode and the whole does, so
+   * words after a tune are never swallowed into it.
+   */
+  function findTunes(text) {
+    if (typeof text !== 'string' || text.length > MAX_SCAN || text.indexOf(PREFIX) < 0) return [];
+    var out = [];
+    var from = 0;
+    var at;
+    while (out.length < MAX_TUNES && (at = text.indexOf(PREFIX, from)) >= 0) {
+      var end = at;
+      while (end < text.length && !/\s/.test(text.charAt(end))) end++;
+      var raw = text.slice(at, end);
+      var key = tokenKey(raw);
+      if (key) out.push({ start: at, end: end, key: key, raw: raw });
+      from = end;
+    }
+    var t = text.trim();
+    if (t.slice(0, PREFIX.length) === PREFIX && /\s/.test(t) && root.SQ1) {
+      var whole = detect(text);
+      var first = out[0];
+      var firstOk = first && first.start === text.indexOf(PREFIX) && decodes(first.key);
+      if (whole && !firstOk && decodes(whole)) return [{ start: 0, end: text.length, key: whole, raw: t }];
+    }
+    return out;
+  }
+
+  function decodes(key) {
+    var d = decoded(key);
+    return !!(d && !d.error);
   }
 
   function esc(s) {
@@ -124,19 +175,39 @@
   // ── markup ────────────────────────────────────────────────────────────────
 
   /**
-   * The player for a message body, or null when it isn't one tune (or is one
-   * that doesn't decode): the caller then shows the text as usual.
+   * A message body with its tunes drawn as players, or null when it has none
+   * that decode (the caller then shows the text as usual). The text around
+   * the tunes goes through formatText (default: HTML-escaped).
    */
-  function html(text) {
-    var key = detect(text);
-    if (!key) return null;
+  function html(text, formatText) {
+    var tunes = findTunes(text);
+    if (!tunes.length) return null;
+    var fmt = typeof formatText === 'function' ? formatText : esc;
+    var out = '';
+    var pos = 0;
+    for (var i = 0; i < tunes.length; i++) {
+      var player = playerHtml(tunes[i].key, tunes[i].raw);
+      if (!player) continue; // doesn't decode: stays part of the text around it
+      out += around(fmt, text.slice(pos, tunes[i].start)) + player;
+      pos = tunes[i].end;
+    }
+    if (!pos) return null;
+    return out + around(fmt, text.slice(pos));
+  }
+
+  function around(fmt, part) {
+    return part.trim() ? '<span class="sq1-around">' + fmt(part) + '</span>' : '';
+  }
+
+  // One tune's player; null when it is known not to decode.
+  function playerHtml(key, raw) {
     var d = decoded(key);
     if (d && d.error) return null;
     if (!d) load();
     var playing = !!(active && active.key === key);
     var loop = loopOn(key);
     var open = textOpen.has(key);
-    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '">' +
+    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '" data-sq1-raw="' + esc(raw) + '">' +
       '<div class="sq1-row">' +
         '<button type="button" class="sq1-btn sq1-toggle" data-sq1-action="toggle" aria-pressed="' + playing + '"' +
           (d ? '' : ' disabled') + ' aria-label="' + (playing ? 'Stop tune' : 'Play tune') + '">' + (playing ? ICON_STOP : ICON_PLAY) + '</button>' +
@@ -154,15 +225,28 @@
       '</div>';
   }
 
-  /** The channel list's preview of a message: '[Tune]' for one tune, else the text. */
+  /**
+   * The channel list's preview of a message: each tune reads '[Tune]'. From
+   * the text alone; once the player has loaded, a token that doesn't decode
+   * stays as written.
+   */
   function previewText(text) {
-    return detect(text) ? '[Tune]' : text;
+    var tunes = findTunes(text);
+    if (!tunes.length) return text;
+    var out = '';
+    var pos = 0;
+    for (var i = 0; i < tunes.length; i++) {
+      if (root.SQ1 && !decodes(tunes[i].key)) continue;
+      out += text.slice(pos, tunes[i].start) + '[Tune]';
+      pos = tunes[i].end;
+    }
+    return out + text.slice(pos);
   }
 
   /**
    * For the Packets detail pane: a decoded channel message ({text, sender})
-   * that is one tune, as "Sender:" and its player; null otherwise. The text
-   * of a channel message is "Sender: body".
+   * with a tune, as "Sender:" and the body with its players; null otherwise.
+   * The text of a channel message is "Sender: body".
    */
   function detailHtml(decoded) {
     if (!decoded || typeof decoded.text !== 'string') return null;
@@ -194,7 +278,7 @@
       var d = decoded(key);
       if (d && d.error) {
         var code = doc.createElement('span');
-        code.textContent = key;
+        code.textContent = el.getAttribute('data-sq1-raw') || key;
         el.replaceWith(code);
         continue;
       }
@@ -370,6 +454,7 @@
   root.MeshSeq = {
     detect: detect,
     html: html,
+    findTunes: findTunes,
     previewText: previewText,
     setText: setText,
     copy: copy,

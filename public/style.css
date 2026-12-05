@@ -6394,6 +6394,10 @@ body.embed #app.app-fixed {
 /* meshseq tunes (meshseq.js): a channel message that is one `sq1:` tune is
    drawn as a small player, with the text kept underneath. Theme variables only. */
 .sq1-player { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* Text around a tune in a mixed message stays inline (a reply prefix keeps
+   its line); the player is a block, so the text breaks around it. */
+.sq1-around + .sq1-player, .sq1-player + .sq1-player { margin-top: 6px; }
+.sq1-player:not(:last-child) { margin-bottom: 6px; }
 .sq1-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sq1-btn {
   font: inherit; font-size: var(--fs-sm); line-height: 1; cursor: pointer;
