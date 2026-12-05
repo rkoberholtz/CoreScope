@@ -20,8 +20,9 @@ the container.
 What the fork adds:
 
 - **Region contours** (branch: `feat/region-scope-contours`): a **Region
-  contours** layer on the Map and Live pages. It draws one coloured area per
-  MeshCore region scope: a circle round each repeater of the scope (4 km by
+  contours** layer on the Map and Live pages, ticked in the layers menu under
+  **Overlays** (next to upstream's Tropospheric ducting). It draws one coloured
+  area per MeshCore region scope: a circle round each repeater of the scope (4 km by
   default), shrink-wrapped across gaps under 15 km between repeaters that hear
   each other. It is schematic, not measured coverage. Hover an area to name its
   scopes, click it to list the repeaters, and tick scopes in the legend to show
