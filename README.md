@@ -39,6 +39,13 @@ What the fork adds:
 - **Fork-aware version links** (branch: `feat/fork-version-links`): the Perf
   page links a `git describe` version to the upstream release it's based on, and a
   `+owner` build's commit to that owner's fork.
+- **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
+  (branch: `feat/mcoimg`): upstream pull request
+  [#2557](https://github.com/Kpa-clawbot/CoreScope/pull/2557), carried here
+  before upstream merges it. Channels draws `im:`, `im3:` and `im4:` pictures
+  sent on MeshCore channels, including those sent as channel data; Packets and
+  Live show `[Image]`. The build merges the PR's latest commits each run, and
+  removes this entry and the carried copy by itself once upstream merges it.
 - **Nightly image CI** (fork-only, on `deploy`): `.github/workflows/fork-nightly.yml`
   and `.github/fork/`. It never goes upstream.
 
