@@ -228,6 +228,7 @@ node tests/unit/test-packet-filter.js
 node tests/unit/test-packets-local-channels.js
 node tests/unit/test-packets-live-channel-filter.js
 node tests/unit/test-packets.js
+node tests/unit/test-meshseq.js
 node tests/unit/test-panel-corner.js
 node tests/unit/test-path-inspector.js
 node tests/unit/test-payload-labels-content.js

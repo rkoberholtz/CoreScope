@@ -6455,3 +6455,26 @@ path.mc-scope-area.is-hovered { stroke-width: 3; stroke-opacity: 1; fill-opacity
 @media (min-width: 641px) {
   .live-page .leaflet-bottom.leaflet-left { left: 384px; }
 }
+
+/* meshseq tunes (meshseq.js): a channel message that is one `sq1:` tune is
+   drawn as a small player, with the text kept underneath. Theme variables only. */
+.sq1-player { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sq1-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sq1-btn {
+  font: inherit; font-size: var(--fs-sm); line-height: 1; cursor: pointer;
+  color: var(--text); background: var(--bg-secondary);
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px;
+}
+.sq1-btn:hover:not(:disabled) { background: var(--hover-bg); }
+.sq1-btn:disabled { opacity: 0.5; cursor: default; }
+.sq1-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sq1-toggle { min-width: 2.2em; }
+.sq1-playing .sq1-toggle, .sq1-loop[aria-pressed="true"] {
+  color: var(--accent); border-color: var(--accent-border); background: var(--accent-bg);
+}
+.sq1-title { font-weight: var(--fw-semibold); }
+.sq1-info { color: var(--text-muted); font-size: var(--fs-sm); }
+.sq1-code {
+  font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-muted);
+  overflow-wrap: anywhere; word-break: break-all; user-select: all;
+}

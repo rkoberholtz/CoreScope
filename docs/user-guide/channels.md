@@ -29,6 +29,18 @@ Each message shows:
 
 The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
+## Tunes (meshseq)
+
+[meshseq](https://github.com/gurton-thego/meshseq), by gurton-thego, fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. When a whole message is one tune, CoreScope draws it as a small player:
+
+- **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
+- **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
+- The line beside the buttons gives its length, tempo, voices and whether it has drums. The text stays underneath, so you can still copy it.
+
+One tune plays at a time: starting another stops the first, and leaving the page stops it. A message that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
+
+The sound comes from meshseq's own reference player, which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
+
 ## Channel keys
 
 To decrypt messages, add channel keys to your `config.json`:
