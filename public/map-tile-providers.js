@@ -1153,7 +1153,8 @@
   // category groups. Leaflet names them by id (control._mcOverlayIds).
   function _decorateOverlays(control) {
     var ids = control._mcOverlayIds;
-    if (!ids) return;
+    var pages = control._mcPageOverlays; // a page's own overlays, listed after the tile ones
+    if (!ids && !pages) return;
     try {
       var labels = control.getContainer().querySelectorAll('.leaflet-control-layers-overlays label');
       var group = null;
@@ -1163,9 +1164,17 @@
         if (spans.length === 0) continue;
         var span = spans[spans.length - 1];
         var id = span.textContent.trim();
-        if (!_inSet(ids, id) || !_hasOverlay(id)) continue;
-        labelEl.setAttribute('data-tile-overlay-id', id);
-        span.textContent = ' ' + (OVERLAYS[id].label || id);
+        var tile = !!ids && _inSet(ids, id) && _hasOverlay(id);
+        var page = (!tile && pages && _inSet(pages, id)) ? pages[id] : null;
+        if (!tile && !page) continue;
+        if (tile) {
+          labelEl.setAttribute('data-tile-overlay-id', id);
+          span.textContent = ' ' + (OVERLAYS[id].label || id);
+        } else {
+          labelEl.setAttribute('data-page-overlay-id', id);
+          span.textContent = ' ' + page.label;
+          if (page.title) labelEl.title = page.title;
+        }
         if (!group) {
           group = document.createElement('fieldset');
           group.className = 'mc-tile-group mc-tile-overlays';
@@ -1268,7 +1277,7 @@
   // Implementation of MC_createLayerControl. Returns { control(), detach() } so
   // MC_attachAutoTiles can tear the control down with its map; the public
   // function keeps returning just the L.control.layers instance.
-  function _createLayerControl(map, autoLayerGroup, position, overlaySet, bottomInset) {
+  function _createLayerControl(map, autoLayerGroup, position, overlaySet, bottomInset, pageSet) {
     if (typeof L === 'undefined') return null;
     
     // Set a default position just in case it isn't provided
@@ -1362,14 +1371,25 @@
       // Overlay checkboxes, keyed by id (S2: relabelled as text below).
       var overlayMaps = overlaySet ? overlaySet.layers() : null;
       var overlayIds = overlayMaps ? Object.keys(overlayMaps) : [];
-      if (!overlayIds.length) overlayMaps = null;
+      // The page's own overlays follow; an id a tile overlay already has is skipped.
+      var pageLayers = pageSet ? pageSet.layers() : {};
+      var pageIds = Object.keys(pageLayers).filter(function (id) { return overlayIds.indexOf(id) < 0; });
+      if (pageIds.length) {
+        overlayMaps = overlayMaps || {};
+        pageIds.forEach(function (id) { overlayMaps[id] = pageLayers[id]; });
+      }
+      if (!overlayIds.length && !pageIds.length) overlayMaps = null;
 
       _control = L.control.layers(baseMaps, overlayMaps, { position: controlPosition }).addTo(map);
       // The overlay set defers its sync while this control handles a click.
       map._mcLayerControl = _control;
-      if (overlayMaps) {
+      if (overlayIds.length) {
         _control._mcOverlayIds = {};
         overlayIds.forEach(function (id) { _control._mcOverlayIds[id] = true; });
+      }
+      if (pageIds.length) {
+        _control._mcPageOverlays = {};
+        pageIds.forEach(function (id) { _control._mcPageOverlays[id] = pageSet.entry(id); });
       }
 
       _decorateControl(_control);
@@ -1449,10 +1469,18 @@
       // A ticked/unticked overlay becomes the shared preference; every map's
       // overlay set mirrors it through OVERLAYS_EVENT. The set's own adds and
       // removes (restore, mirror, destroy) are not user choices: skipped.
+      // A page overlay's tick goes to the page alone, and only a click in
+      // this list counts (not the page tearing its map down).
       if (overlayMaps) {
         map._mcOverlayHandler = function (e) {
-          var ids = _control && _control._mcOverlayIds;
-          if (!e || !ids || overlaySet.busy() || !_inSet(ids, e.name)) return;
+          if (!e || !_control) return;
+          var pages = _control._mcPageOverlays;
+          if (pages && _inSet(pages, e.name)) {
+            if (_control._handlingClick) pageSet.changed(e.name, e.type === 'overlayadd');
+            return;
+          }
+          var ids = _control._mcOverlayIds;
+          if (!ids || overlaySet.busy() || !_inSet(ids, e.name)) return;
           window.MC_setTileOverlay(e.name, e.type === 'overlayadd');
         };
         map.on('overlayadd', map._mcOverlayHandler);
@@ -1695,6 +1723,38 @@
   }
 
 
+  // ── A page's own overlays (MC_attachAutoTiles opts.pageOverlays) ────────
+  // Listed in the picker's Overlays group after the tile overlays, but owned
+  // by the page: not stored in 'mc-tile-overlays' and not on other maps. Each
+  // is an empty layer group that is on the map while the overlay is on, so
+  // Leaflet's checkbox shows its state; the page draws the overlay itself in
+  // onChange(on). Entries: { id, label, title?, on, onChange }.
+  var PAGE_OVERLAY_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+  function _pageOverlaySet(map, list) {
+    var entries = {};
+    var layers = {};
+    (Array.isArray(list) ? list : []).forEach(function (o) {
+      if (!o || !PAGE_OVERLAY_ID_RE.test(o.id) || _inSet(entries, o.id)) return;
+      if (typeof o.label !== 'string' || !o.label || typeof o.onChange !== 'function') return;
+      entries[o.id] = { label: o.label, title: typeof o.title === 'string' ? o.title : '', onChange: o.onChange };
+      layers[o.id] = L.layerGroup();
+      if (o.on) { try { layers[o.id].addTo(map); } catch (_) {} }
+    });
+    if (!Object.keys(entries).length) return null;
+    return {
+      layers: function () { return layers; },
+      entry: function (id) { return entries[id]; },
+      changed: function (id, on) {
+        if (!_inSet(entries, id)) return;
+        try { entries[id].onChange(!!on); } catch (_) {}
+      },
+      destroy: function () {
+        Object.keys(layers).forEach(function (id) { try { map.removeLayer(layers[id]); } catch (_) {} });
+      }
+    };
+  }
+
+
   // ── Theme-synced basemap for one map ────────────────────────────────────
 
   // Fields of a descriptor that need a new Leaflet layer when they change.
@@ -1750,11 +1810,16 @@
    * and empty until Auto is shown (#2444).
    *
    * @param {L.Map} map
-   * @param {{controlPosition?: string, bottomInset?: function(DOMRect): number}} [opts]
+   * @param {{controlPosition?: string, bottomInset?: function(DOMRect): number,
+   *          pageOverlays?: Array<{id: string, label: string, title?: string,
+   *          on: boolean, onChange: function(boolean)}>}} [opts]
    *   - controlPosition adds the MC_createLayerControl provider picker at that
    *   corner; bottomInset(listRect) returns the px covered at the bottom of
    *   the viewport in the list's columns (the Live replay bar and legend),
-   *   which the picker's list keeps clear of.
+   *   which the picker's list keeps clear of. pageOverlays (picker maps only)
+   *   lists the page's own overlays under Overlays, after the tile ones: the
+   *   box starts as `on`, and a click calls onChange(on); the page keeps the
+   *   state and draws the overlay. Not shared with other maps or stored.
    * @returns {{group: L.LayerGroup, sync: function(), destroy: function()}}
    */
   window.MC_attachAutoTiles = function (map, opts) {
@@ -1842,7 +1907,8 @@
       } catch (_) { observer = null; }
     }
     if (overlays) overlays.sync(); // restore the ticked overlays
-    if (opts.controlPosition) lc = _createLayerControl(map, group, opts.controlPosition, overlays, opts.bottomInset);
+    var pageOverlays = opts.controlPosition ? _pageOverlaySet(map, opts.pageOverlays) : null;
+    if (opts.controlPosition) lc = _createLayerControl(map, group, opts.controlPosition, overlays, opts.bottomInset, pageOverlays);
 
     function destroy() {
       if (destroyed) return;
@@ -1851,6 +1917,7 @@
       if (observer) { try { observer.disconnect(); } catch (_) {} observer = null; }
       if (lc) { lc.detach(); lc = null; }
       if (overlays) { overlays.destroy(); overlays = null; }
+      if (pageOverlays) { pageOverlays.destroy(); pageOverlays = null; }
       try { map.removeLayer(group); } catch (_) {}
       layer = null;
       cur = null;
