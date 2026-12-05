@@ -109,15 +109,16 @@ The overlay needs no configuration to appear, but what it can show depends on wh
 
 ### How an area is drawn
 
-- **An octagon with rounded corners round every repeater of the scope.** It is 4 km in radius (its flat sides are 3.7 km from the repeater) unless you set another radius with [`mapDefaults.contours.radiusKm`](configuration.md#region-contours). If you know a site reaches further or less far, give that repeater its own radius with `mapDefaults.contours.radii`.
-- **A thin band between two of the scope's repeaters that hear each other**, when their octagons don't already meet. A link counts when it was heard in at least one direction. The band is narrower than an octagon on purpose: a link shows the far end heard the near one, not that the ground between them is covered.
-- **Nothing between repeaters with no known link.** A scoped flood only crosses from one repeater to another through a repeater that forwards the scope, so a link through a repeater outside the scope draws no band. The click box says how many separate groups of linked repeaters a scope has.
+- **A circle round every repeater of the scope.** It is 4 km in radius unless you set another radius with [`mapDefaults.contours.radiusKm`](configuration.md#region-contours). If you know a site reaches further or less far, give that repeater its own radius with `mapDefaults.contours.radii`.
+- **Shrink-wrapped across the gaps between linked repeaters.** The scope's repeaters are split into groups joined by links CoreScope has seen (heard in at least one direction). Within a group, every gap, bay and notch narrower than 15 km between the circles is filled, so nearby linked repeaters make one smooth area. With 4 km circles, that joins repeaters up to about 23 km apart.
+- **Separate islands for repeaters further apart.** Two linked repeaters too far apart to wrap are drawn as separate areas, with nothing along the link between them. They are still one group.
+- **Nothing between repeaters with no known link.** A scoped flood only crosses from one repeater to another through a repeater that forwards the scope, so a link through a repeater outside the scope joins nothing. Groups are drawn separately, even where they overlap. The click box says how many separate groups of linked repeaters a scope has.
 
 Repeaters without a GPS position can't be placed and aren't drawn.
 
 #### Why it is schematic
 
-Earlier versions estimated each repeater's reach from terrain, path loss and link distances. Checked against the receptions a live mesh had actually logged (870 of them, each hidden in turn), the best model put 80% of listeners inside the drawn reach, where a plain circle of the same area put 75%. It also drew areas well past where people on the ground could be heard, with an edge that looked measured. The octagons make no such claim.
+Earlier versions estimated each repeater's reach from terrain, path loss and link distances. Checked against the receptions a live mesh had actually logged (870 of them, each hidden in turn), the best model put 80% of listeners inside the drawn reach, where a plain circle of the same area put 75%. It also drew areas well past where people on the ground could be heard, with an edge that looked measured. The fixed circles make no such claim.
 
 ### What puts a repeater in a region
 
@@ -137,14 +138,14 @@ Scoped packets carry a code derived from the region name, not the name itself. C
 
 - **No repeater reports it and it isn't in `hashRegions`.** Add the name to `hashRegions`, or turn on `autoRegionKeys` (which only helps once some repeater has reported the name).
 - **Its repeaters have no GPS position.**
-- **The instance restarted in the last few minutes.** The link graph is rebuilt about 5 minutes after startup; until then few links are known, so bands are missing and a scope counts more separate groups than usual. Reload the page after that.
+- **The instance restarted in the last few minutes.** The link graph is rebuilt about 5 minutes after startup; until then few links are known, so a scope is drawn and counted as more separate groups than usual. Reload the page after that.
 - **A newer report replaced the old one.** The newest reported list wins, so a region removed from a repeater's list drops out of its area.
 
 ### Known limits
 
 - Being seen carrying a scope never expires for a repeater that has never reported a list, so on an instance that keeps packets for a long time an old scope can linger.
 - The radius is the same for every repeater unless you set its own: a hilltop site and one in a valley look alike.
-- A band shows a link CoreScope has seen, however long. A rare long link draws a long band.
+- The 15 km wrap gap is fixed for now.
 - The pulse duration on the Live page is fixed for now.
 
 ### Links

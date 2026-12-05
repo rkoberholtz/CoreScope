@@ -584,7 +584,7 @@
             <label for="mcRegionFilter" class="sr-only">Show nodes with evidence for a region scope</label>
             <select id="mcRegionFilter" title="Show nodes that declare a region scope or were seen carrying its traffic">${regionFilterOptionsHtml([], filters.regionScope)}</select>
             <div id="mcRegionHint" style="font-size:11px;color:var(--text-muted);margin-top:4px;"></div>
-            <label for="mcScopeContours" title="Mark where each region scope is: an octagon of a fixed radius round every repeater configured for the scope or seen carrying its traffic, and a thin band between two that hear each other. Schematic, not measured coverage. Click an area to list its repeaters. Follows the picked region."><input type="checkbox" id="mcScopeContours"> Region contours</label>
+            <label for="mcScopeContours" title="Mark where each region scope is: a circle of a fixed radius round every repeater configured for the scope or seen carrying its traffic, shrink-wrapped across gaps under 15 km between linked repeaters. Schematic, not measured coverage. Click an area to list its repeaters. Follows the picked region."><input type="checkbox" id="mcScopeContours"> Region contours</label>
             <div id="mcScopeList" class="mc-scope-list" hidden></div>
           </fieldset>
           <fieldset class="mc-section">
@@ -727,12 +727,12 @@
     if (filters.clustering && clusterGroup) clusterGroup.addTo(map);
     routeLayer = L.layerGroup().addTo(map);
     if (window.ScopeContours) {
-      // The bands follow the neighbor graph: one bulk call, shared through
+      // Groups follow the neighbor graph: one bulk call, shared through
       // api()'s cache, fetched only while the contours are on.
       reachOverlay = window.ScopeContours.createOverlay(L, map, {
         loadLinks: () => api('/analytics/neighbor-graph', { ttl: CLIENT_TTL.analyticsRF }).then(d => (d && d.edges) || []),
-        // mapDefaults.contours: the octagon radius, the operator's own
-        // radius for a repeater, the band width.
+        // mapDefaults.contours: the circle radius, and the operator's own
+        // radius for a repeater.
         loadMapConfig: () => api('/config/map', { ttl: 3600 }),
       });
       reachOverlay.setOnly(filters.regionScope);

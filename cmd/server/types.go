@@ -1116,9 +1116,8 @@ type MapConfigResponse struct {
 // ContoursResponse sizes the region contours; a field left out keeps the
 // overlay's default. Radii is keyed by lowercase pubkey or hex prefix.
 type ContoursResponse struct {
-	RadiusKm    *float64           `json:"radiusKm,omitempty"`
-	TubeWidthKm *float64           `json:"tubeWidthKm,omitempty"`
-	Radii       map[string]float64 `json:"radii,omitempty"`
+	RadiusKm *float64           `json:"radiusKm,omitempty"`
+	Radii    map[string]float64 `json:"radii,omitempty"`
 }
 
 type ClientConfigResponse struct {
