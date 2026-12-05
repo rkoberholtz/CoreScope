@@ -24,13 +24,17 @@ const MESSAGES = [
   // Detected, but the bytes are cut off: must stay text.
   ['Grace', 'sq1:' + SQ1.b91encode(Uint8Array.from(Buffer.from(byName('reject: cut off').hex, 'hex')))],
   ['Heidi', byName('loop flag').text],
+  // Tunes inside other text: a reply prefix, then text on both sides.
+  ['Ivan', '@Eve listen: ' + byName('demo: special effect').text],
+  ['Judy', 'rave cave ' + byName('demo: rave cave').text + ' enjoy!'],
 ];
 
 const sq = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 const lines = [
   '-- meshseq E2E seed (tests/e2e/test-meshseq-e2e.js), written by make-seed.js:',
   '-- GRP_TXT messages in ' + CHANNEL + ': plain text, the ringtone and traveler demos,',
-  '-- a cut-off sq1 that must stay text, and the loop-flag vector.',
+  '-- a cut-off sq1 that must stay text, the loop-flag vector, and two tunes',
+  '-- inside other text (one after a reply prefix).',
   '-- Apply after migration: sqlite3 <db> < test-fixtures/meshseq/e2e-seed.sql',
 ];
 MESSAGES.forEach(([sender, body], i) => {
@@ -38,7 +42,7 @@ MESSAGES.forEach(([sender, body], i) => {
   const payload = Buffer.from('meshseq-e2e' + id, 'ascii');
   const raw = Buffer.concat([Buffer.from([0x15, 0x00]), payload]).toString('hex');
   const hash = crypto.createHash('sha256').update(Buffer.concat([Buffer.from([5]), payload])).digest('hex').slice(0, 16);
-  const ago = "'-" + (50 - i * 10) + " seconds'";
+  const ago = "'-" + (10 * (MESSAGES.length - i)) + " seconds'";
   const decoded = JSON.stringify({ type: 'CHAN', channel: CHANNEL, decryptionStatus: 'decrypted', text: sender + ': ' + body, sender });
   lines.push('INSERT INTO transmissions(id,raw_hex,hash,first_seen,route_type,payload_type,payload_version,decoded_json,channel_hash,last_seen)');
   lines.push(`  VALUES (${id},${sq(raw)},${sq(hash)},strftime('%Y-%m-%dT%H:%M:%SZ','now',${ago}),1,5,0,${sq(decoded)},${sq(CHANNEL)},CAST(strftime('%s','now',${ago}) AS INTEGER));`);

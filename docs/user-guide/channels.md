@@ -31,7 +31,7 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 ## Tunes (meshseq)
 
-[meshseq](https://github.com/gurton-thego/meshseq), by [gurton-thego](https://github.com/gurton-thego), fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. When a whole message is one tune, CoreScope draws it as a small player:
+[meshseq](https://github.com/gurton-thego/meshseq), by [gurton-thego](https://github.com/gurton-thego), fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. CoreScope draws each tune in a message as a small player, whether the tune is the whole message or sits inside other text ("for the holidays: sq1:…"), which stays around it:
 
 - **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
 - **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
@@ -40,7 +40,9 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 In the channel list, a tune's preview reads **[Tune]**.
 
-One tune plays at a time: starting another stops the first, and leaving the page stops it. A message that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
+Inside other text, a tune runs from `sq1:` to the next space or the end of the message. Tunes have no end marker and use characters like `. , ! ? )`, so punctuation typed straight after a tune, with no space, counts as part of it and may change how it plays.
+
+One tune plays at a time: starting another stops the first, and leaving the page stops it. Something that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
 
 The sound comes from meshseq's own reference player, which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
 

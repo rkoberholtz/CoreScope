@@ -170,8 +170,107 @@ test('previewText: [Tune] for a tune, the text otherwise', () => {
   const { MS } = sandbox();
   assert.strictEqual(MS.previewText(RINGTONE), '[Tune]');
   assert.strictEqual(MS.previewText(TUNES.find((v) => v.name === 'phone-mangled text').text), '[Tune]');
-  assert.strictEqual(MS.previewText('hello ' + RINGTONE), 'hello ' + RINGTONE);
+  assert.strictEqual(MS.previewText('hello ' + RINGTONE), 'hello [Tune]', 'a tune inside text');
+  assert.strictEqual(MS.previewText('a sq1:hello b'), 'a sq1:hello b', 'a token that does not decode stays as written');
   assert.strictEqual(MS.previewText('Mon 67F Light Rain'), 'Mon 67F Light Rain');
+});
+
+// ── tunes inside other text ──
+const TRAVELER = TUNES.find((v) => v.name === 'demo: traveler').text;
+const playersIn = (h) => (h.match(/class="sq1-player/g) || []).length;
+const keysIn = (h) => [...h.matchAll(/data-sq1="([^"]*)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+
+test('a tune after text: the text stays, escaped, before one player', () => {
+  const { MS } = sandbox();
+  const h = MS.html('to get you <all> in the holiday spirit: ' + RINGTONE);
+  assert.ok(h.startsWith('<span class="sq1-around">to get you &lt;all&gt; in the holiday spirit: </span><div class="sq1-player"'), h);
+  assert.strictEqual(playersIn(h), 1);
+  assert.deepStrictEqual(keysIn(h), [MS.detect(RINGTONE)]);
+});
+
+test('a tune first, in the middle, two tunes, and word:sq1: with no space', () => {
+  const { MS } = sandbox();
+  let h = MS.html(RINGTONE + ' nice one');
+  assert.ok(playersIn(h) === 1 && h.endsWith('<span class="sq1-around"> nice one</span>'), h);
+  h = MS.html('listen ' + RINGTONE + ' and enjoy');
+  assert.ok(playersIn(h) === 1 && h.includes('>listen </span>') && h.includes('> and enjoy</span>'), h);
+  h = MS.html('one ' + RINGTONE + ' two ' + TRAVELER);
+  assert.strictEqual(playersIn(h), 2);
+  assert.deepStrictEqual(keysIn(h), [MS.detect(RINGTONE), MS.detect(TRAVELER)]);
+  h = MS.html('spirit:' + RINGTONE);
+  assert.ok(playersIn(h) === 1 && h.startsWith('<span class="sq1-around">spirit:</span>'), h);
+});
+
+test('the text around goes through the caller\'s formatter', () => {
+  const { MS } = sandbox();
+  const h = MS.html('@[Bob] ' + RINGTONE, (t) => '<b>' + t + '</b>');
+  assert.ok(h.startsWith('<span class="sq1-around"><b>@[Bob] </b></span>'), h);
+});
+
+test('punctuation typed right after a tune is taken literally', () => {
+  const { MS } = sandbox();
+  const f = MS.findTunes('wow ' + RINGTONE + '! ok');
+  assert.strictEqual(f.length, 1);
+  assert.strictEqual(f[0].raw, RINGTONE + '!');
+  assert.strictEqual(f[0].key, MS.detect(RINGTONE) + '!');
+});
+
+test('words after a whole tune are never swallowed into it', () => {
+  const { MS } = sandbox();
+  const f = MS.findTunes(RINGTONE + ' nice');
+  assert.strictEqual(f[0].key, MS.detect(RINGTONE));
+  assert.strictEqual(f[0].end, RINGTONE.length);
+});
+
+test('a tune split by a phone is still taken whole', () => {
+  const { MS } = sandbox();
+  const split = 'sq1:#fKAy c7W0pXd1Em&+"uJPY"';
+  const f = MS.findTunes(split);
+  assert.strictEqual(f.length, 1);
+  assert.strictEqual(f[0].key, MS.detect(RINGTONE));
+  assert.ok(!MS.html(split).includes('sq1-around'), 'part of the tune shown as text');
+});
+
+test('sq1:hello inside a sentence, or no sq1: at all, stays text', () => {
+  const { MS } = sandbox();
+  assert.strictEqual(MS.html('try sq1:hello there'), null);
+  assert.strictEqual(MS.html('nothing to see'), null);
+  assert.strictEqual(MS.findTunes('nothing to see').length, 0);
+  assert.strictEqual(MS.findTunes('a sq1:ab b').length, 0, 'too short to be a tune');
+});
+
+test('before the player loads: a loading player that keeps the raw text', () => {
+  const ctx = { console, Map, Set, Promise, Math, Number, String, Array, Object };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(SRC, ctx);
+  const h2 = ctx.MeshSeq.html('hi sq1:#fKAyc7W0pXd1Em&+\u201cuJPY\u201d');
+  assert.ok(h2.includes('data-sq1-raw="sq1:#fKAyc7W0pXd1Em&amp;+\u201cuJPY\u201d"'), h2);
+  assert.ok(h2.includes('data-sq1="sq1:#fKAyc7W0pXd1Em&amp;+&quot;uJPY&quot;"'), 'key not cleaned: ' + h2);
+  assert.ok(h2.includes('sq1-loading') && h2.startsWith('<span class="sq1-around">hi </span>'), h2);
+});
+
+test('once the player loads, a tune that does not decode becomes its raw text again', () => {
+  const replaced = [];
+  const el = {
+    attrs: { 'data-sq1': 'sq1:helloworld', 'data-sq1-raw': 'sq1:hello\u201cworld' },
+    getAttribute(k) { return this.attrs[k] || null; },
+    replaceWith(n) { replaced.push(n); },
+  };
+  const document = {
+    querySelectorAll: () => [el],
+    createElement: () => ({ textContent: '' }),
+    addEventListener() {},
+  };
+  const ctx = { console, Map, Set, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite, document, setTimeout: () => 0 };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(SRC, ctx);
+  vm.runInContext(PLAYER, ctx); // the player arrives after the first draw
+  ctx.MeshSeq.setLoop('anything', true); // any state change repaints
+  assert.strictEqual(replaced.length, 1, 'not swapped');
+  assert.strictEqual(replaced[0].textContent, 'sq1:hello\u201cworld', 'not the raw text');
 });
 
 test('detailHtml: "Sender:" and the player for a channel message, null otherwise', () => {
@@ -181,7 +280,8 @@ test('detailHtml: "Sender:" and the player for a channel message, null otherwise
   const bare = MS.detailHtml({ text: RINGTONE });
   assert.ok(bare && bare.startsWith('<div class="sq1-player"'), 'no sender: ' + bare);
   assert.strictEqual(MS.detailHtml({ text: 'Eve: hello', sender: 'Eve' }), null);
-  assert.strictEqual(MS.detailHtml({ text: 'Bob: ' + RINGTONE, sender: 'Eve' }), null, 'a prefix that is not the sender is not stripped');
+  const other = MS.detailHtml({ text: 'Bob: ' + RINGTONE, sender: 'Eve' });
+  assert.ok(other && other.startsWith('<span class="sq1-around">Bob: </span><div class="sq1-player"'), 'a prefix that is not the sender stays text: ' + other);
   assert.strictEqual(MS.detailHtml(null), null);
   assert.strictEqual(MS.detailHtml({}), null);
 });
@@ -303,6 +403,20 @@ test('without the player loaded: the player shows loading, disabled', () => {
     assert.strictEqual(await s.MS.copy(s.MS.detect(RINGTONE), st.btn), 'selected');
     assert.strictEqual(st.sel.ranges[0].node, st.code);
     assert.strictEqual(st.btn.textContent, 'Selected: press Ctrl+C');
+  });
+
+  atest('perf: findTunes over 10,000 ordinary and 1,000 mixed messages', async () => {
+    const { MS } = sandbox();
+    const msgs = [];
+    for (let i = 0; i < 10000; i++) msgs.push('Message number ' + i + ' about the weather and the mesh, nothing to play here at all');
+    for (let i = 0; i < 1000; i++) msgs.push('listen to this one: ' + TUNES[i % TUNES.length].text + ' enjoy');
+    const t0 = process.hrtime.bigint();
+    let n = 0;
+    for (const m of msgs) n += MS.findTunes(m).length;
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    console.log('     findTunes: ' + msgs.length + ' messages in ' + ms.toFixed(1) + ' ms');
+    assert.ok(n >= 1000, 'found ' + n);
+    assert.ok(ms < 100, ms + ' ms (target 100)');
   });
 
   atest('perf: detection over 10,000 ordinary messages and 1,000 tunes', async () => {
