@@ -116,11 +116,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Test the job runner and read versions from deploy.yml
+      - name: Test fork tooling, check the README, read versions from deploy.yml
         id: versions
         run: |
           pip install --quiet pyyaml
           python .github/fork/test_run_upstream_job.py
+          python .github/fork/test_check_fork_readme.py
+          # README's fork section must list exactly the branches merged above.
+          python .github/fork/check-fork-readme.py $FEATURE_BRANCHES
           python .github/fork/run-upstream-job.py --versions | tee -a "$GITHUB_OUTPUT"
 
   go-test:

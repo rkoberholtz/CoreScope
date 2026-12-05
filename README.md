@@ -1,5 +1,45 @@
 # CoreScope
 
+<!-- fork-features:start -->
+> [!NOTE]
+> **This is a fork of [Kpa-clawbot/CoreScope](https://github.com/Kpa-clawbot/CoreScope).**
+> Everything below this box is upstream's README. The box lists what the fork adds.
+
+**Image:** `ghcr.io/rkoberholtz/corescope:latest` (amd64 only). Each night, the
+[`fork-nightly`](.github/workflows/fork-nightly.yml) workflow merges upstream's
+`master` and the feature branches below into `deploy`, then runs upstream's own
+Go, race and E2E test jobs on the result. Only a build that passes is published as
+`:latest`, `:<commit>` and `:<version>`. After a merge conflict or a failed test,
+`:latest` stays on the last good image. The version reads
+`v3.15.0-37-g15e2d2a4+rkoberholtz`, upstream's `git describe` plus the fork's name.
+To go back to upstream, use `ghcr.io/kpa-clawbot/corescope:latest` and recreate
+the container.
+
+What the fork adds:
+
+- **Region contours** (branch: `feat/region-scope-contours`): a **Region
+  contours** layer on the Map and Live pages. It draws one coloured area per
+  MeshCore region scope: a rounded octagon round each repeater of the scope, with
+  a band between the scope's repeaters that hear each other. Hover an area to name
+  its scopes, click it to list the repeaters, and tick scopes in the legend to show
+  or hide them. `mapDefaults.contours` sets the size. The branch also records
+  which end of a neighbour link heard the other, and names both ends in the My
+  repeaters link arrow. See [Region contours](docs/user-guide/map.md#region-contours)
+  and [its settings](docs/user-guide/configuration.md#region-contours).
+- **More live-map audio voices** (branch: `feat/audio-voices`): `metal`,
+  `synthmetal`, `technoir`, `ambient`, `dub`, `acid` and `lofi` in the Live page's
+  **Voice** menu, built on a shared synth kit (FM, acid bass, swing, crackle, dub
+  echo). See [Live map audio voices](docs/audio-voices.md).
+- **Fork-aware version links** (branch: `feat/fork-version-links`): the Perf
+  page links a `git describe` version to the upstream release it's based on, and a
+  `+owner` build's commit to that owner's fork.
+- **Nightly image CI** (fork-only, on `deploy`): `.github/workflows/fork-nightly.yml`
+  and `.github/fork/`. It never goes upstream.
+
+The nightly build fails if a branch it merges has no entry here, or if an entry
+names a branch it no longer merges (`.github/fork/check-fork-readme.py`).
+<!-- fork-features:end -->
+
 [![Go Server Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Kpa-clawbot/CoreScope/badges/go-server-coverage.json)](https://github.com/Kpa-clawbot/CoreScope/actions/workflows/deploy.yml)
 [![Go Ingestor Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Kpa-clawbot/CoreScope/badges/go-ingestor-coverage.json)](https://github.com/Kpa-clawbot/CoreScope/actions/workflows/deploy.yml)
 [![E2E Tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Kpa-clawbot/CoreScope/badges/e2e-tests.json)](https://github.com/Kpa-clawbot/CoreScope/actions/workflows/deploy.yml)
