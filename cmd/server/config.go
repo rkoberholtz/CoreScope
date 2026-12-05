@@ -1373,12 +1373,11 @@ func (c *Config) RegionFallbackMaxHops() int {
 	return regionFallbackMaxHopsDefault
 }
 
-// ContoursConfig is mapDefaults.contours: the octagon drawn round every
-// repeater of a region scope, the band between two that hear each other,
-// and the operator's own radius for a repeater, by pubkey or unique hex
-// prefix (>= 8 chars). Pointers, so a field not set is told apart from 0.
+// ContoursConfig is mapDefaults.contours: the radius of the circle drawn
+// round every repeater of a region scope, and the operator's own radius for
+// a repeater, by pubkey or unique hex prefix (>= 8 chars). A pointer, so a
+// radius not set is told apart from 0.
 type ContoursConfig struct {
-	RadiusKm    *float64           `json:"radiusKm,omitempty"`
-	TubeWidthKm *float64           `json:"tubeWidthKm,omitempty"`
-	Radii       map[string]float64 `json:"radii,omitempty"`
+	RadiusKm *float64           `json:"radiusKm,omitempty"`
+	Radii    map[string]float64 `json:"radii,omitempty"`
 }

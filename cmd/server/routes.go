@@ -808,11 +808,9 @@ func (s *Server) handleConfigMap(w http.ResponseWriter, r *http.Request) {
 // (metres for kilometres), not a radius anyone means; the overlay holds to
 // the same limits.
 const (
-	minContourRadiusKm    = 0.5
-	maxContourRadiusKm    = 30
-	minContourTubeWidthKm = 0.2
-	maxContourTubeWidthKm = 10
-	minContourKeyLen      = 8
+	minContourRadiusKm = 0.5
+	maxContourRadiusKm = 30
+	minContourKeyLen   = 8
 )
 
 // cleanContours passes on the mapDefaults.contours values that are usable,
@@ -827,11 +825,10 @@ func cleanContours(c ContoursConfig) *ContoursResponse {
 		return &x
 	}
 	out := ContoursResponse{
-		RadiusKm:    in(c.RadiusKm, minContourRadiusKm, maxContourRadiusKm),
-		TubeWidthKm: in(c.TubeWidthKm, minContourTubeWidthKm, maxContourTubeWidthKm),
-		Radii:       cleanContourRadii(c.Radii),
+		RadiusKm: in(c.RadiusKm, minContourRadiusKm, maxContourRadiusKm),
+		Radii:    cleanContourRadii(c.Radii),
 	}
-	if out.RadiusKm == nil && out.TubeWidthKm == nil && out.Radii == nil {
+	if out.RadiusKm == nil && out.Radii == nil {
 		return nil
 	}
 	return &out

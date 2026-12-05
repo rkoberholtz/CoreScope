@@ -2080,7 +2080,7 @@ func TestConfigMapContours(t *testing.T) {
 		return body.Contours
 	}
 
-	all := contours(`{"radiusKm": 6, "tubeWidthKm": 1.5, "radii": {
+	all := contours(`{"radiusKm": 6, "radii": {
 		"78E60E1AF2FAE339": 2,
 		"0351561ed221d125d5ecc40b751c33c9935357453e7a2ae90b056f8570cc01fb": 12.5,
 		"abc": 3,
@@ -2088,7 +2088,7 @@ func TestConfigMapContours(t *testing.T) {
 		"aaaaaaaabbbbbbbb": 0,
 		"ccccccccdddddddd": 500
 	}}`)
-	if all == nil || all.RadiusKm == nil || *all.RadiusKm != 6 || all.TubeWidthKm == nil || *all.TubeWidthKm != 1.5 {
+	if all == nil || all.RadiusKm == nil || *all.RadiusKm != 6 {
 		t.Fatalf("all set: %+v", all)
 	}
 	// Keys are pubkeys or unique hex prefixes (>= 8 chars), lowercased; one
@@ -2108,21 +2108,24 @@ func TestConfigMapContours(t *testing.T) {
 	}
 
 	// Out of range: dropped one by one, the rest kept.
-	mixed := get(`{"radiusKm": 400, "tubeWidthKm": 0.5, "radii": {"abc": 3}}`)
-	if !strings.Contains(mixed, `"contours":{"tubeWidthKm":0.5}`) {
+	mixed := get(`{"radiusKm": 400, "radii": {"abc": 3, "aaaaaaaabbbbbbbb": 2}}`)
+	if !strings.Contains(mixed, `"contours":{"radii":{"aaaaaaaabbbbbbbb":2}}`) {
 		t.Errorf("mixed: %s", mixed)
 	}
-	if body := get(`{"radiusKm": 0.5, "tubeWidthKm": 10}`); !strings.Contains(body, `"contours":{"radiusKm":0.5,"tubeWidthKm":10}`) {
-		t.Errorf("the limits themselves are in range: %s", body)
+	if body := get(`{"radiusKm": 0.5}`); !strings.Contains(body, `"contours":{"radiusKm":0.5}`) {
+		t.Errorf("the lower limit is in range: %s", body)
 	}
-	for _, raw := range []string{`{}`, `{"radiusKm": 0.4, "tubeWidthKm": 0.1}`, `{"radiusKm": 31, "radii": {}}`} {
+	if body := get(`{"radiusKm": 30}`); !strings.Contains(body, `"contours":{"radiusKm":30}`) {
+		t.Errorf("the upper limit is in range: %s", body)
+	}
+	for _, raw := range []string{`{}`, `{"radiusKm": 0.4}`, `{"radiusKm": 31, "radii": {}}`} {
 		if body := get(raw); strings.Contains(body, "contours") {
 			t.Errorf("%s: nothing usable, the block should be left out: %s", raw, body)
 		}
 	}
 	// Settings of the reach model this replaced no longer mean anything: a
 	// config that still has them loads, and they are not served.
-	old := get(`{"budgetPercentile": 75, "maxReachKm": 20, "reachRule": "first", "marginKm": 0.5, "radiusKm": 3}`)
+	old := get(`{"budgetPercentile": 75, "maxReachKm": 20, "reachRule": "first", "marginKm": 0.5, "tubeWidthKm": 1, "radiusKm": 3}`)
 	if !strings.Contains(old, `"contours":{"radiusKm":3}`) {
 		t.Errorf("old fields: %s", old)
 	}
