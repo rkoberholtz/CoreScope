@@ -26,6 +26,13 @@
   var CACHE_MAX = 64;
   var VENDOR_DIR = 'vendor/meshseq-d87f75d7/';
   var PLAYER_FILE = 'sq1-player.js';
+  // Phosphor icons (no emoji: tests/unit/test-issue-1648-m6-final-sweep.js).
+  function icon(name) {
+    return '<svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#' + name + '"/></svg>';
+  }
+  var ICON_PLAY = icon('ph-play');
+  var ICON_STOP = icon('ph-square-fill');
+  var ICON_TUNE = icon('ph-music-note');
   var B91_BODY = /^[A-Za-z0-9!#$%&()*+,.\/:;<=>?@\[\]^_`{|}~"]+$/;
 
   // The reference player's cleanText (sq1-player.js), so both accept the same text.
@@ -128,8 +135,8 @@
     return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '">' +
       '<div class="sq1-row">' +
         '<button type="button" class="sq1-btn sq1-toggle" data-sq1-action="toggle" aria-pressed="' + playing + '"' +
-          (d ? '' : ' disabled') + ' aria-label="' + (playing ? 'Stop tune' : 'Play tune') + '">' + (playing ? '■' : '▶') + '</button>' +
-        '<span class="sq1-title">♪ Tune</span>' +
+          (d ? '' : ' disabled') + ' aria-label="' + (playing ? 'Stop tune' : 'Play tune') + '">' + (playing ? ICON_STOP : ICON_PLAY) + '</button>' +
+        '<span class="sq1-title">' + ICON_TUNE + ' Tune</span>' +
         '<span class="sq1-info">' + (d ? esc(infoText(d.info)) : 'loading…') + '</span>' +
         '<button type="button" class="sq1-btn sq1-loop" data-sq1-action="loop" aria-pressed="' + loop + '"' +
           (d ? '' : ' disabled') + ' title="Play it again when it ends">Loop</button>' +
@@ -185,7 +192,7 @@
       var info = el.querySelector('.sq1-info');
       if (btn) {
         btn.disabled = !d;
-        btn.textContent = playing ? '■' : '▶';
+        btn.innerHTML = playing ? ICON_STOP : ICON_PLAY; // constant markup only
         btn.setAttribute('aria-pressed', String(playing));
         btn.setAttribute('aria-label', playing ? 'Stop tune' : 'Play tune');
       }
