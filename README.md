@@ -1,6 +1,8 @@
 # CoreScope
 
 <!-- fork-features:start -->
+[![Nightly fork image](https://github.com/rkoberholtz/CoreScope/actions/workflows/fork-nightly.yml/badge.svg?branch=deploy)](https://github.com/rkoberholtz/CoreScope/actions/workflows/fork-nightly.yml)
+
 > [!NOTE]
 > **This is a fork of [Kpa-clawbot/CoreScope](https://github.com/Kpa-clawbot/CoreScope).**
 > Everything below this box is upstream's README. The box lists what the fork adds.
@@ -10,7 +12,7 @@
 `master` and the feature branches below into `deploy`, then runs upstream's own
 Go, race and E2E test jobs on the result. Only a build that passes is published as
 `:latest`, `:<commit>` and `:<version>`. After a merge conflict or a failed test,
-`:latest` stays on the last good image. The version reads
+`:latest` stays on the last good image, and the badge above turns red. The version reads
 `v3.15.0-37-g15e2d2a4+rkoberholtz`, upstream's `git describe` plus the fork's name.
 To go back to upstream, use `ghcr.io/kpa-clawbot/corescope:latest` and recreate
 the container.
