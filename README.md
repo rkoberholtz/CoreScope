@@ -21,13 +21,15 @@ What the fork adds:
 
 - **Region contours** (branch: `feat/region-scope-contours`): a **Region
   contours** layer on the Map and Live pages. It draws one coloured area per
-  MeshCore region scope: a rounded octagon round each repeater of the scope, with
-  a band between the scope's repeaters that hear each other. Hover an area to name
-  its scopes, click it to list the repeaters, and tick scopes in the legend to show
-  or hide them. `mapDefaults.contours` sets the size. The branch also records
-  which end of a neighbour link heard the other, and names both ends in the My
-  repeaters link arrow. See [Region contours](docs/user-guide/map.md#region-contours)
-  and [its settings](docs/user-guide/configuration.md#region-contours).
+  MeshCore region scope: a circle round each repeater of the scope (4 km by
+  default), shrink-wrapped across gaps under 15 km between repeaters that hear
+  each other. It is schematic, not measured coverage. Hover an area to name its
+  scopes, click it to list the repeaters, and tick scopes in the legend to show
+  or hide them. `mapDefaults.contours` sets the radius, for every repeater or
+  one at a time. The branch also records which end of a neighbour link heard
+  the other, and names both ends in the My repeaters link arrow. See
+  [Region contours](docs/user-guide/map.md#region-contours) and
+  [its settings](docs/user-guide/configuration.md#region-contours).
 - **More live-map audio voices** (branch: `feat/audio-voices`): `metal`,
   `synthmetal`, `technoir`, `ambient`, `dub`, `acid` and `lofi` in the Live page's
   **Voice** menu, built on a shared synth kit (FM, acid bass, swing, crackle, dub
