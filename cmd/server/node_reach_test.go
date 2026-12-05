@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -18,9 +19,9 @@ func newReachScanTestDB(t *testing.T) *DB {
 		t.Fatal(err)
 	}
 	stmts := []string{
-		`CREATE TABLE transmissions (id INTEGER PRIMARY KEY, from_pubkey TEXT, payload_type INTEGER)`,
-		`CREATE TABLE observers (id TEXT, inactive INTEGER)`,
-		`CREATE TABLE observations (id INTEGER PRIMARY KEY, transmission_id INTEGER, observer_idx INTEGER, snr REAL, path_json TEXT, timestamp INTEGER)`,
+		`CREATE TABLE transmissions (id INTEGER PRIMARY KEY, from_pubkey TEXT, payload_type INTEGER, route_type INTEGER DEFAULT 1)`,
+		`CREATE TABLE observers (idx INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, inactive INTEGER)`,
+		`CREATE TABLE observations (id INTEGER PRIMARY KEY, transmission_id INTEGER, observer_idx INTEGER, direction TEXT, snr REAL, path_json TEXT, timestamp INTEGER)`,
 		`INSERT INTO observers (id) VALUES ('OBS1')`, // rowid 1
 		`INSERT INTO transmissions (id, from_pubkey, payload_type) VALUES (1,'FF00',4),(2,'',5),(3,'',5)`,
 		`INSERT INTO observations (id, transmission_id, observer_idx, snr, path_json, timestamp) VALUES
@@ -287,5 +288,78 @@ func TestScanReachRows_DecodesRows(t *testing.T) {
 	}
 	if !got.snrValid || got.snr != -7.0 {
 		t.Fatalf("snr not decoded: valid=%v val=%v", got.snrValid, got.snr)
+	}
+}
+
+// #2146: the reach scan must be driven from the observations time window.
+// With the default join order SQLite picked SCAN transmissions (every row)
+// and probed observations per transmission: 3.2-3.3 s on an 18M-observation
+// database against 1.8-2.0 s when it starts from idx_observations_timestamp.
+func TestReachScanStartsFromObservationsTimeIndex(t *testing.T) {
+	db := newReachScanTestDB(t)
+	// The planner's choice depends on sqlite_stat1. These are the statistics
+	// ANALYZE produced on that database (18.3M observations, 1.5M
+	// transmissions), loaded so the test plans like production does.
+	for _, s := range []string{
+		`CREATE INDEX idx_observations_timestamp ON observations(timestamp)`,
+		`CREATE INDEX idx_observations_tx_ts ON observations(transmission_id, timestamp)`,
+		`ANALYZE`,
+		`DELETE FROM sqlite_stat1`,
+		`INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES
+			('observations', 'idx_observations_timestamp', '18270402 4'),
+			('observations', 'idx_observations_tx_ts', '18270402 11 3'),
+			('observations', NULL, '18270402'),
+			('transmissions', NULL, '1517599'),
+			('observers', NULL, '88')`,
+		`ANALYZE sqlite_master`,
+	} {
+		if _, err := db.conn.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []interface{}{int64(0), `%"01FA"%`, `%"01FA00"%`, 10}
+	rows, err := db.conn.Query("EXPLAIN QUERY PLAN "+reachScanSQL(2), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var steps []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, detail)
+	}
+	if len(steps) == 0 {
+		t.Fatal("no query plan")
+	}
+	if !strings.Contains(steps[0], "o USING INDEX idx_observations_timestamp") {
+		t.Fatalf("reach scan must start from observations by timestamp; plan: %q", steps)
+	}
+}
+
+// Only a path that lists transmitted hops says who heard whom
+// (packetpath.PathHopsTransmitted). A direct-route path is the remaining
+// route and TRACE path bytes are SNR values: neither may add direction
+// counts or an observer SNR.
+func TestAttributeDirections_SkipsDirectRouteAndTrace(t *testing.T) {
+	unique := map[string]string{"AA": "aa00", "BB": "bb00"}
+	rows := []pathRow{
+		{routeType: RouteDirect, observerPK: "obs1", payloadType: 2, path: []string{"AA", "01FA"}, snr: 9, snrValid: true},
+		{routeType: RouteTransportDirect, observerPK: "obs1", payloadType: 2, path: []string{"AA", "01FA", "BB"}},
+		{routeType: RouteFlood, observerPK: "obs2", payloadType: PayloadTRACE, path: []string{"01FA"}, snr: 9, snrValid: true},
+		{routeType: -1, observerPK: "obs3", payloadType: 2, path: []string{"01FA"}, snr: 9, snrValid: true},
+	}
+	d := attributeDirections(rows, map[string]bool{"01FA": true}, "01fa326b", testResolver(unique))
+	if d.relay != 0 || len(d.we) != 0 || len(d.they) != 0 || len(d.obs) != 0 {
+		t.Fatalf("non-flood rows were attributed: relay=%d we=%v they=%v obs=%v", d.relay, d.we, d.they, d.obs)
+	}
+	d = attributeDirections([]pathRow{
+		{routeType: RouteFlood, observerPK: "obs1", payloadType: 2, path: []string{"AA", "01FA"}, snr: 9, snrValid: true},
+	}, map[string]bool{"01FA": true}, "01fa326b", testResolver(unique))
+	if a := d.obs["obs1"]; a.count != 1 || a.snrN != 1 {
+		t.Fatalf("flood row not attributed: %+v", d.obs)
 	}
 }

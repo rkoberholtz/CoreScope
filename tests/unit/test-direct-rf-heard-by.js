@@ -32,12 +32,19 @@ assert.ok(startIdx >= 0, 'could not find the Heard By card in public/nodes.js');
 const endIdx = src.indexOf(END, startIdx);
 assert.ok(endIdx > startIdx, 'could not find the end of the Heard By card');
 const block = src.slice(startIdx, endIdx).replace(/\s+$/, '');
+// Include the real count helpers used by the isolated card templates.
+const countStart = src.indexOf('  function nodeMetricNumber(');
+assert.ok(countStart >= 0, 'could not find the nodeMetricNumber start marker in public/nodes.js');
+const countEnd = src.indexOf('  function renderLastRelayed(');
+assert.ok(countEnd >= 0, 'could not find the renderLastRelayed end marker in public/nodes.js');
+assert.ok(countEnd > countStart, 'expected nodeMetricNumber before renderLastRelayed in public/nodes.js');
+const countHelpers = src.slice(countStart, countEnd);
 
 // The block is one `${cond ? `...` : ''}` substitution, so wrapping it in
 // backticks turns it back into the markup the page renders.
 const renderCard = new Function(
   'observers', 'relayObserverCount', 'escapeHtml',
-  'return `' + block + '`;'
+  countHelpers + '\nreturn `' + block + '`;'
 );
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -79,6 +86,11 @@ test('a node nobody hears directly still renders the card, with an empty state',
     'the empty state must not assert that nobody is in range');
   assert.ok(/not the same as being out of range/i.test(html),
     'the empty state must say what it cannot conclude, not only what it found');
+  // The most common reason for an empty list since the shared rule: a
+  // 1-byte hop, even with one known candidate, is not proof.
+  const emptyTitle = (html.match(/<div class="text-muted"[^>]*title="([^"]*)"[^>]*>[^<]*No observation proves/) || [])[1] || '';
+  assert.ok(/1-byte (path )?hop/.test(emptyTitle),
+    'the empty state title must say a 1-byte hop is not taken as proof');
   assert.ok(/Seen via relay by 35 observers/.test(html), 'expected the relay count');
   assert.ok(!/observer-sort-table/.test(html),
     'an empty direct list must not render a table header with no rows');
@@ -108,6 +120,38 @@ test('the listener/repeater badge still renders on direct rows', () => {
   const html = renderCard([unknown], 0, esc);
   assert.ok(!/badge-listener|badge-repeater/.test(html),
     'an observer with no repeat field must get no badge');
+});
+
+test('direct table has only the four supported columns, with aligned values', () => {
+  const html = renderCard([directRow, { ...directRow, avgSnr: null, avgRssi: null }], 0, esc);
+  const headers = [...html.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)].map(m => m[1]);
+  assert.deepStrictEqual(headers, ['Observer', 'Packets', 'Avg SNR', 'Avg RSSI']);
+  const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].slice(1);
+  const cells = rows.map(row => [...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)]
+    .map(m => m[1].replace(/<[^>]*>/g, '').trim()));
+  assert.deepStrictEqual(cells, [
+    ['NearbyObserver repeater', '42', '11.3 dB', '-63 dBm'],
+    ['NearbyObserver repeater', '42', '—', '—'],
+  ]);
+  assert.ok(!/data-sort-key="region"/.test(html), 'unsupported region sort must be absent');
+});
+
+test('both Heard By views ignore unsupported region fields and escape names', () => {
+  const sideStart = src.indexOf('${observers.length || relayObserverCount ? `<div class="node-detail-section">');
+  assert.ok(sideStart >= 0, 'could not find the side-pane Heard By card');
+  const sideEnd = src.indexOf('<div class="node-detail-section" id="panelNeighborsSection">', sideStart);
+  assert.ok(sideEnd > sideStart, 'could not find the end of the side-pane Heard By card');
+  const renderSideCard = new Function('observers', 'relayObserverCount', 'escapeHtml',
+    countHelpers + '\nreturn `' + src.slice(sideStart, sideEnd).trimEnd() + '`;');
+  // Even a stale client-supplied region must not revive an unsupported field.
+  const row = { ...directRow, observer_name: '<b>Observer</b>', iata: 'unsupported-region' };
+  for (const render of [renderCard, renderSideCard]) {
+    const html = render([row], 1, esc);
+    assert.ok(!/Regions:|unsupported-region/.test(html), 'unsupported region display must be absent');
+    assert.ok(html.includes('&lt;b&gt;Observer&lt;/b&gt;'), 'observer names must remain escaped');
+    assert.ok(!html.includes('<b>Observer</b>'), 'observer names must not become markup');
+    assert.ok(html.includes('Seen via relay by 1 observer'), 'relay-only count must remain separate');
+  }
 });
 
 // --- the side pane must not drift from the full page -------------------------

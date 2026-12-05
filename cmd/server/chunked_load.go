@@ -27,6 +27,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -217,7 +218,9 @@ func (s *PacketStore) RunStartupLoad(chunkSize int) error {
 		// observable terminal signal and `failed` qualifies it (read
 		// done first, then check failed). See dij #1.
 		s.bgErrMu.Lock()
-		s.backgroundLoadErr = fmt.Sprintf("LoadChunked failed: %v", err)
+		// /api/perf serves this without a login: keep the driver's text
+		// out of it. main.go logs err itself.
+		s.backgroundLoadErr = "LoadChunked failed: database error during the initial packet load (see the server log)"
 		s.bgErrMu.Unlock()
 		s.backgroundLoadFailed.Store(true)
 		s.backgroundLoadDone.Store(true)
@@ -366,8 +369,36 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 		}
 	}
 
+	// #2501: with a memory cap, keep the NEWEST maxPackets rows (what legacy
+	// Load() documents), not the oldest that fit: the walk below is id-ASC
+	// and stops at the cap, so without a lower bound it would end far below
+	// the id the poller resumes from. Find the id of the maxPackets-th
+	// newest matching row and start the walk there. Same filter as the walk;
+	// an id-DESC scan of the primary key stops after maxPackets matches.
+	// No such row (fewer than maxPackets match) means no lower bound.
+	var capStartID int64
+	var capBound bool
+	var baseConditions []string
+	if maxPackets > 0 {
+		baseConditions = append([]string{}, loadConditions...)
+		startSQL := "SELECT t2.id FROM transmissions t2"
+		if len(loadConditions) > 0 {
+			startSQL += " WHERE " + strings.Join(loadConditions, " AND ")
+		}
+		startSQL += fmt.Sprintf(" ORDER BY t2.id DESC LIMIT 1 OFFSET %d", maxPackets-1)
+		var startID int64
+		switch err := s.db.conn.QueryRow(startSQL).Scan(&startID); {
+		case err == nil:
+			loadConditions = append(loadConditions, fmt.Sprintf("t2.id >= %d", startID))
+			capStartID, capBound = startID, true
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("start id for memory cap: %w", err)
+		}
+	}
+
 	chunkIdx := 0
 	totalLoaded := 0
+	capped := false // the memory cap stopped the walk with rows left (#748)
 	// Start the id cursor BELOW the minimum possible row id so the
 	// first chunk's `t2.id > cursorID` predicate includes id=0. The
 	// e2e fixture seed for issue #1486 inserts the grouped-packet row
@@ -420,7 +451,7 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 					o.snr, o.rssi, o.score, o.path_json, strftime('%Y-%m-%dT%H:%M:%fZ', o.timestamp, 'unixepoch')` + obsRawHexCol + rpCol + scopeNameCol + `
 				FROM (SELECT * FROM transmissions t2 ` + whereClause + ` ORDER BY t2.id ASC LIMIT ` + fmt.Sprintf("%d", chunkSize) + `) AS t
 				LEFT JOIN observations o ON o.transmission_id = t.id
-				LEFT JOIN observers obs ON obs.rowid = o.observer_idx
+				LEFT JOIN observers obs ON obs.idx = o.observer_idx
 				ORDER BY t.id ASC, o.timestamp DESC`
 		} else {
 			chunkSQL = `SELECT t.id, t.raw_hex, t.hash, t.first_seen, t.route_type,
@@ -433,13 +464,27 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 				ORDER BY t.id ASC, o.timestamp DESC`
 		}
 
+		// Acquire before opening the cursor: a feed waiting for the same
+		// connection must never hold this gate while we hold its cursor.
+		// Held from the query to the end of the merge, it also keeps the
+		// poller from losing an observation committed after this chunk's
+		// snapshot: the poller reads its observation cursor bound before
+		// refreshAdvertEvidence, which waits here, so such an observation is
+		// either read after its transmission is merged or lies above the
+		// bound (see Poller.Start).
+		s.advertEvidenceMu.Lock()
 		rows, err := s.db.conn.Query(chunkSQL)
 		if err != nil {
+			s.advertEvidenceMu.Unlock()
 			return fmt.Errorf("chunk %d: query: %w", chunkIdx, err)
+		}
+		if s.chunkQueriedHook != nil {
+			s.chunkQueriedHook(chunkIdx + 1)
 		}
 
 		chunkTxCount, lastID, err := s.scanAndMergeChunk(rows, relayPM, &coldLoadAmbiguousHopsSkipped)
 		rows.Close()
+		s.advertEvidenceMu.Unlock()
 		if err != nil {
 			return fmt.Errorf("chunk %d: scan: %w", chunkIdx, err)
 		}
@@ -456,6 +501,7 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 		s.fireChunkCallbacks(chunkTxCount, totalLoaded)
 
 		if maxPackets > 0 && int64(totalLoaded) >= maxPackets {
+			capped = totalInDB < 0 || totalLoaded < totalInDB
 			break
 		}
 		if chunkTxCount < chunkSize {
@@ -465,6 +511,10 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 
 	// Post-load: pick best observation, build indexes — same shape as
 	// legacy Load().
+	var capEdge string
+	if capped {
+		capEdge = s.capEdge(capBound, capStartID, baseConditions)
+	}
 	s.mu.Lock()
 	for _, tx := range s.packets {
 		pickBestObservation(tx)
@@ -484,13 +534,16 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 	sort.SliceStable(s.packets, func(i, j int) bool {
 		return s.packets[i].FirstSeen < s.packets[j].FirstSeen
 	})
-	s.buildSubpathIndex()
 	s.buildPathHopIndex()
-	s.buildDistanceIndex()
+	// Distance stays lazy, as in Load(): its first request builds the index
+	// and publishes the ready gate. An eager build here would be repeated.
 	if s.hotStartupHours > 0 {
 		s.oldestLoaded = hotCutoffStr
 	} else if len(s.packets) > 0 {
 		s.oldestLoaded = s.packets[0].FirstSeen
+	}
+	if capped {
+		s.loadCapEdge = capEdge
 	}
 	s.loaded = true
 	s.mu.Unlock()
@@ -530,31 +583,34 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 	seenTxIDs := make(map[int]bool)
 	var maxID int64
 
-	for rows.Next() {
-		var txID int
-		var rawHex, hash, firstSeen, decodedJSON sql.NullString
-		var routeType, payloadType, payloadVersion sql.NullInt64
-		var obsID sql.NullInt64
-		var observerID, observerName, observerIATA, direction, pathJSON, obsTimestamp sql.NullString
-		var snr, rssi sql.NullFloat64
-		var score sql.NullInt64
-		var obsRawHex sql.NullString
-		var resolvedPathStr sql.NullString
-		var scopeName sql.NullString
+	// Scan overwrites every target on each row, so one set (and one
+	// argument slice) serves the whole loop instead of escaping per row.
+	var txID int
+	var rawHex, hash, firstSeen, decodedJSON sql.NullString
+	var routeType, payloadType, payloadVersion sql.NullInt64
+	var obsID sql.NullInt64
+	var observerID, observerName, observerIATA, direction, pathJSON, obsTimestamp sql.NullString
+	var snr, rssi sql.NullFloat64
+	var score sql.NullInt64
+	var obsRawHex sql.NullString
+	var resolvedPathStr sql.NullString
+	var scopeName sql.NullString
 
-		scanArgs := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
-			&payloadVersion, &decodedJSON,
-			&obsID, &observerID, &observerName, &observerIATA, &direction,
-			&snr, &rssi, &score, &pathJSON, &obsTimestamp}
-		if s.db.hasObsRawHex {
-			scanArgs = append(scanArgs, &obsRawHex)
-		}
-		if s.db.hasResolvedPath {
-			scanArgs = append(scanArgs, &resolvedPathStr)
-		}
-		if s.db.hasScopeName {
-			scanArgs = append(scanArgs, &scopeName)
-		}
+	scanArgs := []interface{}{&txID, &rawHex, &hash, &firstSeen, &routeType, &payloadType,
+		&payloadVersion, &decodedJSON,
+		&obsID, &observerID, &observerName, &observerIATA, &direction,
+		&snr, &rssi, &score, &pathJSON, &obsTimestamp}
+	if s.db.hasObsRawHex {
+		scanArgs = append(scanArgs, &obsRawHex)
+	}
+	if s.db.hasResolvedPath {
+		scanArgs = append(scanArgs, &resolvedPathStr)
+	}
+	if s.db.hasScopeName {
+		scanArgs = append(scanArgs, &scopeName)
+	}
+
+	for rows.Next() {
 		if err := rows.Scan(scanArgs...); err != nil {
 			log.Printf("[store] LoadChunked scan error: %v", err)
 			continue
@@ -578,8 +634,6 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 				PayloadType: nullIntPtr(payloadType),
 				DecodedJSON: nullStrVal(decodedJSON),
 				ScopeName:   nullStrPtr(scopeName),
-				obsKeys:     make(map[string]bool),
-				observerSet: make(map[string]bool),
 			}
 			s.byHash[hashStr] = tx
 			s.packets = append(s.packets, tx)
@@ -601,34 +655,34 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 			obsIDStr := nullStrVal(observerID)
 			obsPJ := nullStrVal(pathJSON)
 
-			dk := obsIDStr + "|" + obsPJ
-			if tx.obsKeys[dk] {
+			n, reception := observedFrameEvidence(nullStrVal(obsRawHex), obsPJ, nullStrVal(direction))
+			if obs := tx.mergeObservationEvidence(obsIDStr, obsPJ, n); obs != nil {
+				obs.mergeAdvertReception(oid, reception)
+				s.noteCertainRelays(tx, obs, relayPM)
 				continue
 			}
 
 			obs := &StoreObs{
 				ID:             oid,
 				TransmissionID: txID,
-				ObserverID:     obsIDStr,
-				ObserverName:   nullStrVal(observerName),
-				ObserverIATA:   nullStrVal(observerIATA),
-				Direction:      nullStrVal(direction),
+				ObserverID:     internStr(obsIDStr),
+				ObserverName:   internStr(nullStrVal(observerName)),
+				ObserverIATA:   internStr(nullStrVal(observerIATA)),
+				Direction:      internStr(nullStrVal(direction)),
 				SNR:            nullFloatPtr(snr),
 				RSSI:           nullFloatPtr(rssi),
 				Score:          nullIntPtr(score),
 				PathJSON:       obsPJ,
-				// obs.RawHex deliberately NOT stored: it duplicates the parent
-				// tx.RawHex (same content hash ⇒ same frame) and enrichObs falls
-				// back to tx.RawHex when obs.RawHex == "". obsRawHex is still
-				// scanned to keep scanArgs aligned with the o.raw_hex column.
-				Timestamp: normalizeTimestamp(nullStrVal(obsTimestamp)),
+				// Keep only this frame's relay eligibility, not its raw bytes.
+				Timestamp:      normalizeTimestamp(nullStrVal(obsTimestamp)),
+				relayHopHexLen: n,
+				reception:      reception,
 			}
 
 			rpStr := nullStrVal(resolvedPathStr)
 			if rpStr != "" {
-				rp := unmarshalResolvedPath(rpStr)
-				pks := extractResolvedPubkeys(rp)
-				s.indexResolvedPathHops(tx, pks, hopsSeen)
+				pks := resolvedPubkeysFromJSON(rpStr)
+				s.indexResolvedPathHops(tx, pks, hopsSeen, relayPM, obs)
 			} else if relayPM != nil && obsPJ != "" && obsPJ != "[]" {
 				// resolved_path is NULL on live (since #1287 relay data is
 				// persisted as neighbor_edges, not per-observation). Re-resolve
@@ -640,18 +694,10 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 				// resolved_path/path-hop indexes must NOT be populated here.
 				// PR #1643 R1 munger #1: unique_prefix-only gate.
 				rp := resolvePathForObsColdLoad(obsPJ, obsIDStr, tx, relayPM, coldLoadAmbiguousHopsSkipped)
-				for _, pk := range extractResolvedPubkeys(rp) {
-					s.addToByNode(tx, pk)
-				}
+				s.indexColdLoadRelayHops(tx, extractResolvedPubkeys(rp), relayPM, obs)
 			}
 
-			tx.Observations = append(tx.Observations, obs)
-			tx.obsKeys[dk] = true
-			if obs.ObserverID != "" && !tx.observerSet[obs.ObserverID] {
-				tx.observerSet[obs.ObserverID] = true
-				tx.UniqueObserverCount++
-			}
-			tx.ObservationCount++
+			tx.addObservation(obs)
 			if obs.Timestamp > tx.LatestSeen {
 				tx.LatestSeen = obs.Timestamp
 			}
@@ -670,6 +716,19 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 	if err := rows.Err(); err != nil {
 		return len(seenTxIDs), maxID, err
 	}
+	rows.Close()
+	txs := make([]*StoreTx, 0, len(seenTxIDs))
+	for id := range seenTxIDs {
+		txs = append(txs, s.byTxID[id])
+	}
+	ids := advertTxIDs(txs)
+	s.mu.Unlock()
+	masks, err := s.db.advertEvidenceForIDs(ids)
+	s.mu.Lock()
+	if err != nil {
+		return len(seenTxIDs), maxID, err
+	}
+	s.mergeAdvertEvidence(masks)
 	return len(seenTxIDs), maxID, nil
 }
 
@@ -699,3 +758,32 @@ func loadStatusMiddleware(s *PacketStore, next http.Handler) http.Handler {
 // reminder keeps the chunked-load surface easy to audit.
 var _ = sync.Once{}
 var _ atomic.Bool
+
+// capEdge returns the loadCapEdge for a startup load the memory cap cut
+// short (#2501). With the start-id bound applied the store holds every
+// matching row from startID up, so it is complete from the newest first_seen
+// among the rows left out (id < startID) onward. That is the MAX, not the
+// first_seen of the row just below startID: ids are not monotonic with
+// first_seen (out-of-order ingest), and a left-out row can be newer than
+// rows that were loaded. The MAX uses idx_transmissions_first_seen (about
+// 12 ms on 300K rows, once at startup). Without a bound, or when the value
+// cannot be read or parsed, the store is only complete from now.
+// baseConds is the retention filter without the id bound. Called with s.mu
+// not held.
+func (s *PacketStore) capEdge(bounded bool, startID int64, baseConds []string) string {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if !bounded {
+		return now
+	}
+	conds := append(append([]string{}, baseConds...), fmt.Sprintf("t2.id < %d", startID))
+	q := "SELECT MAX(t2.first_seen) FROM transmissions t2 WHERE " + strings.Join(conds, " AND ")
+	var fs sql.NullString
+	if err := s.db.conn.QueryRow(q).Scan(&fs); err != nil || !fs.Valid {
+		return now
+	}
+	t, ok := parseStoreTime(fs.String)
+	if !ok {
+		return now
+	}
+	return t.UTC().Format(time.RFC3339)
+}

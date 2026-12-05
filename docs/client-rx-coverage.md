@@ -32,7 +32,59 @@ Coverage is **off by default**. To turn it on:
    dashboard. **Warn them first that their contribution is world-readable and a per-observer view can
    reconstruct their movements — see [Privacy](#privacy--contributor-location-is-public).**
 
+## App link on the coverage page (optional)
+
+Set `clientRxCoverage.appUrl` to your CoreDrive RX web deployment and the `#/rx-coverage` page shows
+a QR code of that URL plus the link itself, so a visitor can scan it with the CoreDrive RX app
+(Settings > Deployment) or open it on a phone:
+
+```json
+"clientRxCoverage": { "enabled": true, "appUrl": "https://rx.example.org" }
+```
+
+- Only an absolute `https://` URL with a host is used. Anything else is ignored, with one startup
+  log line from the server.
+- `/api/config/client` carries it as `clientRxAppUrl`, only while `clientRxCoverage.enabled` is on
+  and the URL is valid. Without it the page shows no QR panel.
+
 The rest of this document is the MQTT payload contract the companion app implements.
+
+## Linked companions only (optional)
+
+With [user management](user-guide/accounts.md) on, users link their companions from CoreDrive RX
+(the companion signs a challenge with its own key). An operator can then accept client data from
+linked companions only:
+
+```json
+"clientRxCoverage": { "enabled": true, "requireLinkedCompanion": true }
+```
+
+- The ingestor drops every `meshcore/client/{PUBLIC_KEY}/…` message (`packets`, `rf`, `regions`)
+  whose pubkey is not linked to an account, before any handler runs. Drops are counted as
+  `client_unlinked_dropped` in the ingestor stats file and never logged per message.
+- It reads the linked pubkeys from `users.db` (read-only) every 60 s, which picks up unlinks. A
+  pubkey it does not know triggers one extra read at most every 5 s, so a companion linked a
+  moment ago is accepted within seconds.
+- `/api/config/client` then carries `clientRxRequireLinkedCompanion: true`, and RX holds its queue
+  until its companion is linked instead of publishing data that would be dropped.
+- It needs `userManagement.enabled`. Without it the server and the ingestor log a startup warning
+  and ignore the setting.
+- Until the ingestor has read the linked companions once, it filters nothing: a `users.db` from
+  before companion linking (no `companion_links` table), or one it cannot open (check
+  `userManagement.dbPath` in the ingestor's config), logs one warning and lets all client data
+  through until the list can be read. After the first successful read, a failed read keeps the
+  last list. `client_unlinked_dropped` staying at 0 while unlinked clients publish is the sign
+  that the filter has not loaded.
+- Unlinking does not delete coverage that is already stored.
+
+**It is a filter, not a security boundary.** All RX clients share one broker account, so anyone
+with that password can still publish under a linked pubkey. The setting keeps honest, unlinked
+clients out; real enforcement needs per-user publish credentials (a later sub-project). The broker
+ACL in [Trust](#trust) stays the trust boundary.
+
+> **Upgrade the RX clients first.** An RX build without account support cannot link, so under
+> `requireLinkedCompanion` all of its data is dropped. Turn the setting on only once the RX
+> clients in use support linking.
 
 ## Companion BLE source (verified against firmware)
 
@@ -46,7 +98,7 @@ packet (promiscuous, incl. overheard flood traffic), not just messages addressed
   is connected over BLE (`_serial->isConnected()`).
 
 So per received packet the app gets SNR + RSSI + the raw bytes. It decodes the raw packet (standard
-MeshCore format) to derive the directly-heard node (`path[last]` or 0-hop advert pubkey) and pairs it
+MeshCore format) to derive the directly-heard node (`path[last]`, a 0-hop advert pubkey, or a 0-hop node-discover response pubkey) and pairs it
 with the phone's GPS. The bare advert push (`PUSH_CODE_ADVERT` 0x80) carries only a pubkey (no SNR/
 RSSI/path) and is NOT used — 0x88 already covers adverts (the raw advert is in its payload).
 
@@ -85,7 +137,7 @@ Payload — meshcoretomqtt-compatible packet, plus a `gps` object:
 ### Region answers — `meshcore/client/{PUBLIC_KEY}/regions`
 
 CoreDrive RX can also ask a repeater it hears directly which regions it is configured to flood, and
-publishes the answer here. It is accepted under the same `clientRxCoverage.enabled` switch and lands
+publishes the answer here. It is accepted only when `clientRegions.enabled` is set (`cmd/ingestor/main.go`) and lands
 in `node_declared_regions`, which the Scope Audit page and the `autoRegionKeys` tier read alongside
 the observer `/neighbors` source (`nodes.configured_scope`). Newest answer per repeater wins across
 both, by the answer's own `timestamp`, so a buffered upload arriving late cannot overwrite a fresher
@@ -109,6 +161,67 @@ one.
   the 64th entry are dropped and the answer is flagged truncated.
 - The broker ACL must allow the client to publish to `/regions` as well as `/packets` and `/rf`.
   Explicit topic lists need `meshcore/client/+/regions` (or `meshcore/client/#`).
+
+### Node names: `meshcore/client/{PUBLIC_KEY}/names`
+
+When this instance has no name for a repeater the companion hears directly (`/api/nodes/resolve`
+answers without a `name`), CoreDrive RX v1.20.0 and later ask the repeater itself
+(`ANON_REQ_TYPE_OWNER`) and publish its answer here. Accepted only when `clientNodeNames.enabled` is
+set; it lands in `client_node_names`.
+
+```json
+{
+  "origin": "<companion name>",
+  "origin_id": "<companion pubkey hex>",
+  "timestamp": "2026-10-16T09:12:04.512Z",
+  "type": "NODE_NAME",
+  "target": "<repeater pubkey, 64 hex>",
+  "name": "<the repeater's node name>",
+  "repeater_clock": 1789000000,
+  "gps": { "lat": 51.05, "lon": 3.72, "acc_m": 8 }
+}
+```
+
+- `target` must be a full 64-hex pubkey. `name` is trimmed (spaces and NUL padding) and dropped when
+  it is empty, longer than 31 characters (the firmware's `node_name[32]`), not valid UTF-8, or holds
+  a control character. `gps` is optional. The owner info the repeater also sends is not published.
+- `/api/nodes/resolve` and the coverage tooltips use the newest name per repeater (by `timestamp`)
+  when `nodes` has no name for it, including a repeater with no `nodes` row at all. An advert name
+  always wins. A prefix that matches different pubkeys across `nodes` and `client_node_names` stays
+  ambiguous. The node blacklist and hidden name prefixes apply to these names too.
+- Any companion the broker lets publish can report a name for any repeater; the newest report wins.
+  `clientRxCoverage.requireLinkedCompanion` limits that to linked companions.
+- The broker ACL must allow `/names`. Explicit topic lists need `meshcore/client/+/names` (or
+  `meshcore/client/#`).
+
+#### Estimated positions
+
+A repeater known only from `/names` has no advert, so no position of its own. `GET
+/api/nodes/reported` lists every such repeater: no row in `nodes` or `inactive_nodes`, and at least
+one `discover` or `advert` reception keyed by its pubkey, so a name sent for a repeater nobody
+heard is not listed. The map draws an estimated position for the ones it can place. The **Estimated positions**
+toggle under Display shows or hides them (on by default). The endpoint answers 404 when
+`clientRxCoverage.enabled` is off.
+
+- **Which receptions count:** rows in `client_receptions` that certainly heard this repeater
+  directly. Those are `discover` and `advert` rows keyed by its full pubkey or 8-byte prefix, and
+  `rxlog` rows whose 2-3 byte path hash resolves uniquely to it. `geo` rows are left out.
+- **Spots:** receptions within 100 m of each other count as one spot, with the best SNR of that
+  spot, so a parked companion counts once.
+- **Estimate:** only from 3 spots at least 200 m apart. Below that the list still shows the
+  repeater, without a position. The position is the SNR-weighted centroid of the spots (weight
+  `10^(snr/20)`). The radius is the distance to the farthest spot, never below 500 m.
+- **On the map:** a hollow dashed marker with "≈", a dashed circle with that radius, and a popup
+  that says "Estimated position" and how it was made. It is never clustered with advert markers.
+- **Elsewhere in the UI:** every repeater from `/api/nodes/reported` is findable, with or without
+  an estimate. The Nodes page lists them in a "Self-reported repeaters" section under the table (All
+  and Repeaters tabs, filtered by the search box). `#/nodes/<pubkey>` shows a self-reported detail
+  view where it would otherwise say "Node not found". The header search returns them, tagged
+  "self-reported". `/api/nodes` and `/api/nodes/search` are unchanged: these repeaters have no
+  packets, and the packet filters and channel views that use those endpoints must not match them.
+- **Limitation:** this is a centroid of where companions drove, not trilateration. A repeater heard
+  from one side only is placed towards that side. The ingestor stores the receptions; the server
+  computes the estimate on request and caches it for 5 minutes.
 
 ## Capture HARD RULE — only what was heard directly
 
@@ -140,11 +253,16 @@ client_receptions(
   UNIQUE(rx_pubkey, heard_key, rx_at))   -- idempotent re-ingest
 ```
 
-`heard_keylen` is 32 for a full pubkey (0-hop advert) or 2/3 for a multibyte prefix. `src` is
-`advert` or `rxlog`. No hex cell is stored — binning is computed server-side from lat/lon.
+`heard_keylen` is 32 for a full pubkey (0-hop advert, or a node-discover response that carried the
+full key) or 2, 3 or 8 for a multibyte prefix. `src` is `advert`, `rxlog` or `discover`.
+
+`discover` rows come from a 0-hop CONTROL/DISCOVER_RESP, which carries the responder's OWN pubkey
+in its payload — a first-hand identification, not a path inference. corescope-rx asks for
+DISCOVER_PREFIX_ONLY to save airtime, so those keys are normally 8 bytes; per-node coverage queries
+must therefore include the 16-hex prefix among their heard_key candidates. No hex cell is stored — binning is computed server-side from lat/lon.
 
 Indexes: a composite `(heard_key, heard_keylen, lat, lon)` and a `(lat, lon)` index back the coverage
-queries; the per-node query matches a sargable `heard_key IN (pubkey, prefix6, prefix4)` list so the
+queries; the per-node query matches a sargable `heard_key IN (pubkey, prefix16, prefix6, prefix4)` list so the
 composite is used instead of a table scan (see the benchmark in `cmd/ingestor`).
 
 Retention: the table grows on every submission, so set `retention.clientRxDays` (ingestor) to delete

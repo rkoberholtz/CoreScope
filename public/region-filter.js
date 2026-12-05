@@ -8,6 +8,7 @@
   var _listeners = [];
   var _container = null;
   var _loaded = false;
+  var _picks = [];         // configured quick picks: [{ name, description, regions: [code] }]
 
   function loadFromStorage() {
     try {
@@ -26,12 +27,28 @@
   }
 
   _selected = loadFromStorage();
+  // A ?region= link applies before any page reads the selection, so even a
+  // page that fetches before calling init() uses it on a fresh load.
+  applyUrlRegion();
 
-  /** Fetch regions from server */
+  /** Fetch the configured quick picks. A failure only means no quick picks. */
+  async function fetchQuickPicks() {
+    try {
+      var data = await CSApi.fetch('/api/config/region-quick-picks').then(function (r) { return r.json(); });
+      _picks = (data && Array.isArray(data.quickPicks)) ? data.quickPicks : [];
+    } catch (e) {
+      // Offline or an older server without the endpoint: the region filter
+      // works exactly as before, just without quick picks.
+      _picks = [];
+    }
+  }
+
+  /** Fetch regions (and quick picks) from server */
   async function fetchRegions() {
     if (_loaded) return _regions;
+    var picksLoaded = fetchQuickPicks();
     try {
-      var data = await fetch('/api/config/regions').then(function (r) { return r.json(); });
+      var data = await CSApi.fetch('/api/config/regions').then(function (r) { return r.json(); });
       _regions = data || {};
       _loaded = true;
       // If stored selection has codes no longer valid, clean up
@@ -45,7 +62,81 @@
     } catch (e) {
       _regions = {};
     }
+    await picksLoaded;
     return _regions;
+  }
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /** Quick picks narrowed to the codes that have an observer today. A pick
+   *  with none would select nothing, so it is not offered. */
+  function presentPicks(codes) {
+    var known = Object.create(null);
+    codes.forEach(function (c) { known[c] = true; });
+    var out = [];
+    _picks.forEach(function (p) {
+      var here = (p.regions || []).filter(function (c) { return known[c]; });
+      if (here.length) out.push({ name: p.name, description: p.description || '', codes: here });
+    });
+    return out;
+  }
+
+  /** The pick whose codes are exactly the current selection, if any. */
+  function activePick(picks) {
+    if (!_selected || _selected.size === 0) return null;
+    for (var p of picks) {
+      if (p.codes.length !== _selected.size) continue;
+      if (p.codes.every(function (c) { return _selected.has(c); })) return p;
+    }
+    return null;
+  }
+
+  function pickButtonsHtml(picks) {
+    var active = activePick(picks);
+    var html = '';
+    picks.forEach(function (p, i) {
+      var on = p === active;
+      var title = (p.description ? p.description + ' ' : '') + 'Selects ' + p.codes.join(', ') + '.';
+      html += '<button type="button" class="region-pill region-quick-pick' + (on ? ' region-pill-active' : '') +
+        '" data-pick="' + i + '" aria-pressed="' + on + '" title="' + esc(title) + '">' + esc(p.name) + '</button>';
+    });
+    return html;
+  }
+
+  /** Quick picks as checkbox rows in the region dropdown, styled like All:
+   *  ticked while that pick is the selection. */
+  function menuPicksHtml(picks) {
+    if (!picks.length) return '';
+    var active = activePick(picks);
+    var html = '';
+    picks.forEach(function (p, i) {
+      var title = (p.description ? p.description + ' ' : '') + 'Selects ' + p.codes.join(', ') + '.';
+      html += '<label class="region-dropdown-item region-quick-pick" title="' + esc(title) + '">' +
+        '<input type="checkbox" data-pick="' + i + '"' + (p === active ? ' checked' : '') + '> <strong>' + esc(p.name) + '</strong></label>';
+    });
+    return html + '<div class="region-dropdown-sep" role="separator"></div>';
+  }
+
+  /** Quick picks inside the pill bar, ahead of the single regions. */
+  function barPicksHtml(picks) {
+    if (!picks.length) return '';
+    return pickButtonsHtml(picks) + '<span class="region-quick-picks-divider" aria-hidden="true"></span>';
+  }
+
+  /** Tapping a pick selects its codes; tapping the active pick goes back to all. */
+  // Like a click in the control, a pick saves, redraws and tells the page,
+  // so the page re-queries straight away.
+  function applyPick(picks, index) {
+    var p = picks[index];
+    if (!p) return;
+    _selected = activePick(picks) === p ? null : new Set(p.codes);
+    saveToStorage();
+    if (_container) render(_container);
+    _listeners.forEach(function (fn) { fn(getSelected()); });
   }
 
   /** Get selected regions as array, or null if all */
@@ -89,6 +180,8 @@
   /** Build summary label for dropdown trigger */
   function dropdownLabel(codes) {
     if (!_selected) return 'All Regions';
+    var named = activePick(presentPicks(codes));
+    if (named) return esc(named.name);
     var sel = Array.from(_selected);
     if (sel.length === 0) return 'All Regions';
     if (sel.length <= 2) return sel.join(', ');
@@ -98,8 +191,10 @@
   /** Render pill bar mode (≤4 regions) */
   function renderPills(container, codes) {
     var allSelected = !_selected;
+    var picks = presentPicks(codes);
     var html = '<div class="region-filter-bar" role="group" aria-label="Region filter">';
     html += '<span class="region-filter-label" id="region-filter-label">Region:</span>';
+    html += barPicksHtml(picks);
     html += '<button class="region-pill' + (allSelected ? ' region-pill-active' : '') +
       '" data-region="__all__" role="checkbox" aria-checked="' + allSelected + '">All</button>';
     codes.forEach(function (code) {
@@ -112,6 +207,8 @@
     container.innerHTML = html;
 
     container.onclick = function (e) {
+      var pickBtn = e.target.closest('[data-pick]');
+      if (pickBtn) { applyPick(picks, Number(pickBtn.dataset.pick)); return; }
       var btn = e.target.closest('[data-region]');
       if (!btn) return;
       toggleRegion(btn.dataset.region, codes, container);
@@ -121,12 +218,14 @@
   /** Render dropdown mode (>4 regions) */
   function renderDropdown(container, codes) {
     var allSelected = !_selected;
+    var picks = presentPicks(codes);
     var html = '<div class="region-dropdown-wrap" role="group" aria-label="Region filter">';
     html += '<button class="region-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false">' +
       dropdownLabel(codes) + ' ▾</button>';
     html += '<div class="region-dropdown-menu" role="listbox" aria-label="Select regions" hidden>';
     html += '<label class="region-dropdown-item"><input type="checkbox" data-region="__all__"' +
       (allSelected ? ' checked' : '') + '> <strong>All</strong></label>';
+    html += menuPicksHtml(picks);
     codes.forEach(function (code) {
       var configLabel = _regions[code];
       var cityName = configLabel || (window.IATA_CITIES && window.IATA_CITIES[code]);
@@ -140,6 +239,7 @@
 
     var trigger = container.querySelector('.region-dropdown-trigger');
     var menu = container.querySelector('.region-dropdown-menu');
+    container.onclick = null;
 
     trigger.onclick = function () {
       var open = !menu.hidden;
@@ -149,6 +249,7 @@
 
     menu.onchange = function (e) {
       var input = e.target;
+      if (input.dataset.pick) { applyPick(picks, Number(input.dataset.pick)); return; }
       if (!input.dataset.region) return;
       toggleRegion(input.dataset.region, codes, container);
     };
@@ -167,9 +268,16 @@
   }
 
   /** Render the filter bar into a container element */
+  // The outside-click listener closes over the container; leaving it on
+  // document pins a departed page's detached DOM.
+  function release(container) {
+    if (container && container._regionCleanup) { container._regionCleanup(); container._regionCleanup = null; }
+  }
+
   function render(container) {
-    // Clean up previous outside-click listener if any
-    if (container._regionCleanup) { container._regionCleanup(); container._regionCleanup = null; }
+    if (_container && _container !== container) release(_container);
+    _container = container;
+    release(container);
 
     var codes = Object.keys(_regions);
     if (codes.length < 2) {
@@ -197,20 +305,82 @@
     _listeners = _listeners.filter(function (f) { return f !== fn; });
   }
 
-  /** Initialize filter in a container, fetch regions, render, return promise.
-   *  Options: { dropdown: true } to force dropdown mode regardless of region count */
-  async function initFilter(container, opts) {
-    _container = container;
-    if (opts && opts.dropdown) container._forceDropdown = true;
-    await fetchRegions();
-    render(container);
+  /** Region codes from a ?region= hash param ("#/live?region=SJC,SFO"), or
+   *  null when the URL doesn't set one. */
+  function regionsFromUrl() {
+    if (typeof location === 'undefined' || !location.hash) return null;
+    var raw = new URLSearchParams(location.hash.split('?')[1] || '').get('region');
+    if (!raw) return null;
+    var codes = raw.split(',').map(function (c) { return c.trim(); }).filter(Boolean);
+    return codes.length > 0 ? codes : null;
   }
 
-  /** Override selected regions (e.g. from URL param). Persists to localStorage and re-renders. */
+  /** Apply a ?region= URL param as the selection, saved like a click in the
+   *  control. Returns true when that changed the selection. */
+  function applyUrlRegion() {
+    var codes = regionsFromUrl();
+    if (!codes) return false;
+    // Once regions have loaded, fetchRegions() no longer cleans the selection,
+    // so drop unknown codes here; with none left, that's all regions, the same
+    // as the cleanup does on a fresh load.
+    if (_loaded) codes = codes.filter(function (c) { return Object.prototype.hasOwnProperty.call(_regions, c); });
+    var next = codes.length > 0 ? new Set(codes) : null;
+    var changed = !sameSelection(_selected, next);
+    _selected = next;
+    saveToStorage();
+    return changed;
+  }
+
+  /** Initialize filter in a container, fetch regions, render, return promise.
+   *  Options: { dropdown: true } to force dropdown mode regardless of region count
+   *
+   *  A ?region= param in the page's URL overrides the saved selection, so any
+   *  page with a region filter can be deep-linked to a region. On a fresh load
+   *  it was already applied when this script ran. On in-app navigation it's
+   *  applied here, before the await, so a page that loads after init() uses
+   *  it; if it changed the selection, listeners are told once regions load,
+   *  which reloads a page that fetched before calling init(). Unknown codes
+   *  are dropped either way. */
+  async function initFilter(container, opts) {
+    if (_container && _container !== container) release(_container);
+    _container = container;
+    if (opts && opts.dropdown) container._forceDropdown = true;
+    var urlChanged = applyUrlRegion();
+    await fetchRegions();
+    // The page may have been torn down (destroy) while regions were loading.
+    if (_container !== container) return;
+    render(container);
+    if (urlChanged) _listeners.forEach(function (fn) { fn(getSelected()); });
+  }
+
+  /** Release the document listener and references held for `container`
+   *  (default: the current one). Call from a page's destroy(). */
+  function destroy(container) {
+    var c = container || _container;
+    release(c);
+    if (!container || container === _container) _container = null;
+  }
+
+  /** True when two selections (Set or null = all) hold the same codes. */
+  function sameSelection(a, b) {
+    var aEmpty = !a || a.size === 0, bEmpty = !b || b.size === 0;
+    if (aEmpty || bEmpty) return aEmpty && bEmpty;
+    if (a.size !== b.size) return false;
+    var same = true;
+    a.forEach(function (c) { if (!b.has(c)) same = false; });
+    return same;
+  }
+
+  /** Override selected regions (e.g. from URL param or a quick pick). Persists
+   *  to localStorage, re-renders, and notifies onChange listeners when the
+   *  selection actually changed, exactly as a click in the control does. */
   function setSelected(codesArray) {
-    _selected = (codesArray && codesArray.length > 0) ? new Set(codesArray) : null;
+    var next = (codesArray && codesArray.length > 0) ? new Set(codesArray) : null;
+    var changed = !sameSelection(_selected, next);
+    _selected = next;
     saveToStorage();
     if (_container) render(_container);
+    if (changed) _listeners.forEach(function (fn) { fn(getSelected()); });
   }
 
   /**
@@ -260,6 +430,7 @@
   window.RegionFilter = {
     init: initFilter,
     render: render,
+    destroy: destroy,
     getSelected: getSelected,
     getRegionParam: getRegionParam,
     regionQueryString: regionQueryString,

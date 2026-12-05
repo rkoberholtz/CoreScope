@@ -45,7 +45,7 @@ const steps = source => source.split(/(?=^      - name:)/m).slice(1);
 function evaluate(expression, context) {
   if (!expression) return true;
   return vm.runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, '').trim(), {
-    ...context, startsWith: (text, prefix) => text.startsWith(prefix)
+    ...context, startsWith: (text, prefix) => text.startsWith(prefix), cancelled: () => false
   });
 }
 const expand = (script, context) => script.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => String(evaluate(expression, context)));
@@ -57,6 +57,8 @@ function runSteps(source, context, edge, mutateFails = false) {
   const log = path.join(dir, 'commands');
   fs.writeFileSync(log, '');
   fs.mkdirSync(path.join(dir, 'cmd/decrypt'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'docs/release-notes'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs/release-notes/v9.8.7.md'), 'Fixture release notes\n');
   // go() only logs, so nothing real is produced; the release job's own
   // static/runnable verification step still needs these to exist.
   for (const arch of ['amd64', 'arm64']) {
@@ -94,6 +96,7 @@ function runSteps(source, context, edge, mutateFails = false) {
     tar() { log tar "$@"; }
     go() { log go "$GOOS" "$GOARCH" "$CGO_ENABLED" "$CC" "$@"; }
     file() { log file "$@"; echo "$1: ELF 64-bit LSB executable, statically linked"; }
+    readelf() { log readelf "$@"; echo "  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 $GNU_STACK_MEMSZ RW  0x0"; }
     # Stand-in for the jq filters the release steps use. Each branch mirrors one
     # filter, so a filter that changes shape without the test knowing fails here
     # instead of silently returning nothing.
@@ -131,6 +134,7 @@ function runSteps(source, context, edge, mutateFails = false) {
         input: stubs + '\n' + expand(script, context), cwd: dir, encoding: 'utf8', timeout: 15000,
         env: {
           ...process.env, GITHUB_REF: context.github.ref, GITHUB_SHA: context.github.sha,
+          GITHUB_REF_NAME: context.github.ref_name,
           GITHUB_OUTPUT: bashPath(output), COMMAND_LOG: bashPath(log), TMPDIR: bashPath(dir),
           EDGE_CONFIG: edge === null ? 'missing' : JSON.stringify({ config: { Labels: { 'org.opencontainers.image.revision': edge } } }),
           // :edge is a two-platform index plus the two buildx attestation
@@ -145,7 +149,8 @@ function runSteps(source, context, edge, mutateFails = false) {
             ]
           }),
           GH_API_SHA: edge === null ? 'a'.repeat(40) : edge,
-          MUTATE_FAILS: String(mutateFails)
+          MUTATE_FAILS: String(mutateFails),
+          GNU_STACK_MEMSZ: process.env.TEST_GNU_STACK_MEMSZ || '0x800000'
         }
       });
       if (mutateFails && result.status !== 0) return { commands: commands(), failed: true };
@@ -167,15 +172,41 @@ function context(ref = 'refs/tags/v9.8.7', event = 'workflow_dispatch', inputs =
   return { github: { ref, ref_name: ref.split('/').pop(), sha: 'a'.repeat(40), repository: 'example/corescope', event_name: event }, inputs, steps: {}, needs: {}, vars: {} };
 }
 
-// Honor the real job conditions AND implicit success() for needs. This catches
+// Honor the real job conditions AND implicit success(). This catches
 // release-artifacts accidentally depending on the skipped image or E2E jobs.
-function route(ctx, failedJob) {
-  for (const name of ['changes', 'go-test', 'e2e-test', 'build-and-publish', 'release-artifacts', 'deploy', 'publish']) {
+// Implicit success() covers every job upstream, not only the direct needs:
+// v3.19.0's dispatched run skipped release-artifacts although go-test,
+// server-race and changes had all passed, because server-race-shard (needed by
+// server-race) was skipped.
+// A job whose `if:` calls cancelled() drops the implicit success(). A gate job
+// then runs whatever its needs did, and its own "Require ..." step (the real
+// shell from the workflow, needs results expanded) decides between success and
+// failure. That is what keeps a gate red rather than skipped, which branch
+// protection would count as passing. A job whose condition reads the needs
+// results itself needs no such step.
+function route(ctx, failedJob, ingestor = 'true') {
+  const upstream = {};
+  for (const name of ['changes', 'go-test', 'race-test', 'server-race-shard', 'server-race', 'e2e-shard', 'e2e-test', 'image-check', 'build-and-publish', 'release-artifacts', 'publish']) {
     const job = block(deploy, name, 2);
     assert.ok(job, `missing ${name} job`);
     const needs = value(job, 'needs', 4).replace(/[\[\]\s]/g, '').split(',').filter(Boolean);
-    const run = needs.every(need => ctx.needs[need].result === 'success') && evaluate(value(job, 'if', 4), ctx);
-    ctx.needs[name] = { result: run ? (name === failedJob ? 'failure' : 'success') : 'skipped', outputs: { code: 'true' } };
+    upstream[name] = [...new Set(needs.flatMap(need => [need, ...upstream[need]]))];
+    const condition = value(job, 'if', 4);
+    const statusCheck = /cancelled\(\)/.test(condition);
+    const gate = statusCheck && !/needs\[[^\]]+\]\.result/.test(condition);
+    const run = (statusCheck || upstream[name].every(need => ctx.needs[need].result === 'success')) && evaluate(condition, ctx);
+    let result = run ? 'success' : 'skipped';
+    if (run && gate) {
+      const require = steps(job).find(step => value(step, '- name', 6).startsWith('Require'));
+      assert.ok(require, `${name}: a gate job must start with a Require step`);
+      // Like GitHub, only declared needs are visible; anything else reads empty.
+      const visible = Object.fromEntries(needs.map(need => [need, ctx.needs[need]]));
+      const missing = new Proxy(visible, { get: (target, key) => target[key] || { result: '' } });
+      const check = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail'], { input: expand(value(require, 'run', 8), { ...ctx, needs: missing }), encoding: 'utf8' });
+      if (check.status !== 0) result = 'failure';
+    }
+    if (run && name === failedJob) result = 'failure';
+    ctx.needs[name] = { result, outputs: { code: 'true', ingestor } };
   }
   return ctx.needs;
 }
@@ -212,8 +243,8 @@ for (const [name, edge] of [['matching', 'a'.repeat(40)], ['missing', null], ['m
   const jobs = route(context(undefined, undefined, { images_published: matching }));
   assert.equal(jobs['release-artifacts'].result, 'success', `${name}: release artifacts must run`);
   assert.equal(jobs['go-test'].result, 'success', `${name}: release still requires Go validation`);
-  for (const job of ['e2e-test', 'build-and-publish']) assert.equal(jobs[job].result, matching ? 'skipped' : 'success', `${name}: ${job}`);
-  assert.equal(jobs.deploy.result, 'skipped');
+  assert.equal(jobs['server-race'].result, 'success', `${name}: the server race gate passes, so release artifacts can require it`);
+  for (const job of ['server-race-shard', 'e2e-shard', 'e2e-test', 'image-check', 'build-and-publish']) assert.equal(jobs[job].result, matching ? 'skipped' : 'success', `${name}: ${job}`);
   assert.equal(jobs.publish.result, 'skipped');
   console.log(`PASS ${name} edge: one artifact dispatch, correct image route`);
 }
@@ -226,26 +257,71 @@ for (const [ref, event] of [['refs/heads/master', 'push'], ['refs/heads/master',
   const jobs = route(context(ref, event, { images_published: true }));
   assert.equal(jobs['release-artifacts'].result, 'skipped', `${event}: no GitHub release`);
   assert.equal(jobs['build-and-publish'].result, 'success', `${event}: tag-only input must not skip branch/PR checks`);
-  // There is more than one build-push-action step now: a PR-only two-arch build
-  // that must NOT publish, and the GHCR push. Pin the pushing one by `push: true`
-  // rather than by being first in the job.
+  // Exactly one build-push-action step publishes, and it lives in the job that
+  // waits for every test job. Pin it by `push: true`.
   const buildSteps = steps(block(deploy, 'build-and-publish', 2)).filter(step => step.includes('uses: docker/build-push-action'));
   const publishing = buildSteps.filter(step => value(step, 'push', 10) === 'true');
   assert.equal(publishing.length, 1, 'exactly one step may publish to GHCR');
+  assert.equal(buildSteps.length, 1, 'build-and-publish only pushes; the check build lives in image-check');
   assert.equal(Boolean(evaluate(value(publishing[0], 'if', 8), context(ref, event))), event === 'push', `${event}: GHCR publishing`);
-  // The cross-toolchain gate: since the SQLite driver became cgo, a PR must
-  // still build both architectures, and must do it without publishing.
-  const prBuild = buildSteps.filter(step => value(step, 'push', 10) === 'false');
-  assert.equal(prBuild.length, 1, 'PRs must get exactly one non-publishing two-arch build');
-  assert.equal(value(prBuild[0], 'platforms', 10), 'linux/amd64,linux/arm64', 'the PR gate must cover both shipped architectures');
-  assert.equal(Boolean(evaluate(value(prBuild[0], 'if', 8), context(ref, event))), event === 'pull_request', `${event}: PR-only two-arch gate`);
+  // The publish reuses image-check's metadata: BUILD_TIME is a build arg of
+  // the Go layers, so a fresh timestamp would miss the cache and rebuild.
+  for (const arg of ['APP_VERSION', 'GIT_COMMIT', 'BUILD_TIME']) {
+    assert.ok(value(publishing[0], 'build-args', 10).includes(`${arg}=\${{ needs.image-check.outputs.`), `${arg} must come from image-check`);
+  }
+  // The cross-toolchain gate: since the SQLite driver became cgo, every
+  // event must build both architectures, without publishing, beside the tests.
+  const checkSteps = steps(block(deploy, 'image-check', 2)).filter(step => step.includes('uses: docker/build-push-action'));
+  assert.equal(checkSteps.length, 1, 'image-check runs exactly one build');
+  assert.equal(value(checkSteps[0], 'push', 10), 'false', 'the image check must never publish');
+  assert.equal(value(checkSteps[0], 'platforms', 10), 'linux/amd64,linux/arm64', 'the image check must cover both shipped architectures');
+  assert.equal(value(checkSteps[0], 'if', 8), '', 'the image check runs on every event');
+  assert.equal(jobs['image-check'].result, 'success', `${event}: image check runs`);
+  // Nothing publishes unless every test job and the image check passed, and
+  // the required checks go red rather than skipped (a skipped required check
+  // counts as passing in branch protection).
+  for (const failed of ['go-test', 'race-test', 'server-race-shard', 'server-race', 'e2e-shard', 'e2e-test', 'image-check']) {
+    const failedJobs = route(context(ref, event), failed);
+    assert.equal(failedJobs['build-and-publish'].result, 'failure', `${event}: failed ${failed} must fail build-and-publish, not skip it`);
+    assert.equal(failedJobs.publish.result, 'skipped', `${event}: failed ${failed} must not publish badges`);
+  }
+  assert.equal(route(context(ref, event), 'e2e-shard')['e2e-test'].result, 'failure', `${event}: a failed shard must fail the E2E gate, not skip it`);
+  assert.equal(route(context(ref, event), 'server-race-shard')['server-race'].result, 'failure', `${event}: a failed race shard must fail the server race gate, not skip it`);
+  assert.equal(route(context(ref, event))['build-and-publish'].result, 'success', `${event}: all green passes the gate`);
+  // race-test only runs when ingestor Go files changed; skipped is fine there.
+  const noRace = route(context(ref, event), undefined, 'false');
+  assert.equal(noRace['race-test'].result, 'skipped');
+  assert.equal(noRace['build-and-publish'].result, 'success', `${event}: a skipped race-test must not block`);
 }
 assert.equal(route(context(), 'go-test')['release-artifacts'].result, 'skipped', 'failed Go validation must block release');
+assert.equal(route(context(), 'server-race-shard')['release-artifacts'].result, 'skipped', 'a failed server race shard must block release');
+assert.ok(value(block(deploy, 'release-artifacts', 2), 'needs', 4).includes('server-race'), 'release artifacts require the server race gate');
+// The staging deploy ran on the owner's self-hosted runner, which stopped
+// picking up jobs in 2026-08 (#2014). The job is gone; nothing in the
+// pipeline may depend on a self-hosted runner again.
+assert.equal(block(deploy, 'deploy', 2), '', 'the staging deploy job is removed');
+assert.ok(!/runs-on:.*self-hosted/.test(deploy), 'no job runs on a self-hosted runner');
 const dispatchInput = block(deploy, 'images_published', 6);
 assert.equal(value(dispatchInput, 'type', 8), 'boolean', 'dispatch flag must retain boolean semantics');
 assert.equal(value(dispatchInput, 'default', 8), 'false', 'manual and fallback dispatches must build images by default');
 
 const release = block(deploy, 'release-artifacts', 2);
+const notesStep = steps(release).find(step => value(step, 'id', 8) === 'notes');
+const inheritedRefName = process.env.GITHUB_REF_NAME;
+try {
+  for (const hostRef of [undefined, 'unrelated-runner-branch']) {
+    if (hostRef === undefined) delete process.env.GITHUB_REF_NAME;
+    else process.env.GITHUB_REF_NAME = hostRef;
+    for (const [tag, expectedPath] of [['v9.8.7', 'docs/release-notes/v9.8.7.md'], ['v9.8.8', '']]) {
+      const ctx = context(`refs/tags/${tag}`);
+      runSteps(`steps:\n${notesStep}`, ctx, null);
+      assert.equal(ctx.steps.notes.outputs.path, expectedPath, 'release notes must use the simulated tag, independent of the host environment');
+    }
+  }
+} finally {
+  if (inheritedRefName === undefined) delete process.env.GITHUB_REF_NAME;
+  else process.env.GITHUB_REF_NAME = inheritedRefName;
+}
 const builds = runSteps(release, context(), null).commands.filter(command => command[0] === 'go');
 // CGO_ENABLED=1 since the SQLite driver became github.com/mattn/go-sqlite3, and
 // CC must be zig targeting musl — that is what makes the artifact static and
@@ -255,8 +331,23 @@ assert.deepEqual(builds.map(command => command.slice(1, 5)), [
   ['linux', 'arm64', '1', 'zig cc -target aarch64-linux-musl'],
 ]);
 for (const command of builds) {
-  assert.ok(command.includes("-ldflags=-s -w -extldflags '-static -Wl,-s' -X main.version=v9.8.7"), 'binary version must come from tag, and the artifact must stay static');
+  // -Wl,-z,stack-size=8388608 pins musl thread stacks at 8 MiB, so deep SQLite
+  // queries do not depend on the linker's default PT_GNU_STACK size.
+  assert.ok(command.includes("-ldflags=-s -w -extldflags '-static -Wl,-s -Wl,-z,stack-size=8388608' -X main.version=v9.8.7"), 'binary version must come from tag, the artifact must stay static, and musl threads must get 8 MiB stacks');
   assert.ok(command.includes('-tags'), 'netgo/osusergo/sqlite_omit_load_extension must survive');
+}
+// The flag is only worth something if it reached the artifact: the verify step
+// must read PT_GNU_STACK of both binaries and fail on any other size (zig's own
+// default is 16 MiB, GNU ld's is 0).
+assert.deepEqual(runSteps(release, context(), null).commands.filter(command => command[0] === 'readelf').map(command => command[2]),
+  ['corescope-decrypt-linux-amd64', 'corescope-decrypt-linux-arm64'], 'both release binaries must have their thread-stack size checked');
+for (const memsz of ['0x000000', '0x1000000']) {
+  process.env.TEST_GNU_STACK_MEMSZ = memsz;
+  try {
+    assert.throws(() => runSteps(release, context(), null), /Verify release binaries/, `a ${memsz} PT_GNU_STACK must fail the release`);
+  } finally {
+    delete process.env.TEST_GNU_STACK_MEMSZ;
+  }
 }
 const upload = steps(release).filter(step => step.includes('uses: softprops/action-gh-release@v2'));
 assert.equal(upload.length, 1, 'publish both architectures together, before the release becomes immutable');

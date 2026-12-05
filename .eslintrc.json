@@ -12,16 +12,20 @@
     "CACHE_INVALIDATE_MS": "readonly",
     "CLIENT_CONFIG": "readonly",
     "CLIENT_TTL": "readonly",
+    "CSApi": "readonly",
+    "CSAuth": "readonly",
     "ChannelColorPicker": "readonly",
     "ChannelColors": "readonly",
     "ChannelDecrypt": "readonly",
     "ChannelQR": "readonly",
     "Chart": "readonly",
+    "CSBeta": "readonly",
     "DIST_THRESHOLDS": "readonly",
     "DragManager": "readonly",
     "EXTERNAL_URLS": "readonly",
     "FAV_KEY": "readonly",
     "FilterUX": "readonly",
+    "fitColumnsToContent": "readonly",
     "GestureHints": "readonly",
     "HEALTH_THRESHOLDS": "readonly",
     "HashColor": "readonly",
@@ -36,6 +40,8 @@
     "MeshAudio": "readonly",
     "MeshConfigReady": "readonly",
     "NodeHopAnalytics": "readonly",
+    "ObserverAirtime": "readonly",
+    "RfParams": "readonly",
     "PAYLOAD_COLORS": "readonly",
     "PAYLOAD_TYPES": "readonly",
     "PERF_SLOW_MS": "readonly",
@@ -165,7 +171,6 @@
     "_nodesIsAdvertMessage": "readonly",
     "_nodesMatchesSearch": "readonly",
     "_nodesRenderNodeTimestampHtml": "readonly",
-    "_nodesRenderNodeTimestampText": "readonly",
     "_nodesSetAllNodes": "readonly",
     "_nodesSetSortState": "readonly",
     "_nodesSortArrow": "readonly",
@@ -207,6 +212,7 @@
     "devicePixelRatio": "readonly",
     "dispatchEvent": "readonly",
     "drawPacketRoute": "readonly",
+    "ensureHopAffinity": "readonly",
     "escapeHtml": "readonly",
     "exports": "readonly",
     "favStar": "readonly",
@@ -227,6 +233,7 @@
     "getFavorites": "readonly",
     "getHashParams": "readonly",
     "getHealthThresholds": "readonly",
+    "getHealthStatus": "readonly",
     "getNodeStatus": "readonly",
     "getParsedDecoded": "readonly",
     "getParsedPath": "readonly",
@@ -238,7 +245,9 @@
     "getTimestampMode": "readonly",
     "getTimestampTimezone": "readonly",
     "global": "readonly",
+    "hasHopAffinity": "readonly",
     "hashPrefixInfo": "readonly",
+    "inferObservationPath": "readonly",
     "initGeoFilterOverlay": "readonly",
     "initTabBar": "readonly",
     "invalidateApiCache": "readonly",
@@ -256,6 +265,8 @@
     "pad3": "readonly",
     "pages": "readonly",
     "parseViewportHash": "readonly",
+    "pathHashSize": "readonly",
+    "NeighborRank": "readonly",
     "payloadTypeColor": "readonly",
     "payloadTypeName": "readonly",
     "process": "readonly",
@@ -265,7 +276,9 @@
     "renderVersionCard": "readonly",
     "renderSkewBadge": "readonly",
     "renderSkewSparkline": "readonly",
+    "renderTimestampHtml": "readonly",
     "require": "readonly",
+    "routeHopFromInferred": "readonly",
     "routeLayer": "readonly",
     "routeTypeName": "readonly",
     "scopeCellHtml": "readonly",
@@ -275,6 +288,7 @@
     "toggleFavorite": "readonly",
     "transportBadge": "readonly",
     "truncate": "readonly",
+    "viewGeneration": "readonly",
     "ws": "readonly",
     "wsListeners": "readonly"
   },
@@ -286,6 +300,59 @@
         "argsIgnorePattern": "^_",
         "varsIgnorePattern": "^_"
       }
+    ],
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "CallExpression[callee.name='fetch']",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='fetch'][callee.object.name=/^(window|self|globalThis)$/]",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "NewExpression[callee.name=/^(XMLHttpRequest|EventSource)$/]",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='sendBeacon']",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "NewExpression[callee.name='WebSocket']:not([arguments.0.callee.property.name='wsUrl'])",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "Literal[value=/(href|src|action)=[\"']\\/api(\\/|$)/]",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "TemplateElement[value.raw=/(href|src|action)=[\"']\\/api(\\/|$)/]",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "AssignmentExpression:matches([left.property.name=/^(href|src|action|location)$/], [left.name='location']):matches([right.value=/^\\/api(\\/|$)/], [right.left.value=/^\\/api(\\/|$)/], [right.left.left.value=/^\\/api(\\/|$)/], [right.quasis.0.value.raw=/^\\/api(\\/|$)/])",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "CallExpression:matches([callee.name='open'], [callee.property.name='open'], [callee.object.name='location'][callee.property.name=/^(assign|replace)$/], [callee.object.property.name='location'][callee.property.name=/^(assign|replace)$/]):matches([arguments.0.value=/^\\/api(\\/|$)/], [arguments.0.left.value=/^\\/api(\\/|$)/], [arguments.0.left.left.value=/^\\/api(\\/|$)/], [arguments.0.quasis.0.value.raw=/^\\/api(\\/|$)/])",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='setAttribute'][arguments.0.value=/^(href|src|action|formaction)$/]:matches([arguments.1.value=/^\\/api(\\/|$)/], [arguments.1.left.value=/^\\/api(\\/|$)/], [arguments.1.left.left.value=/^\\/api(\\/|$)/], [arguments.1.quasis.0.value.raw=/^\\/api(\\/|$)/])",
+        "message": "Every request to the CoreScope server goes through CSApi (public/api-base.js) so the UI also works from a static host or CDN: CSApi.fetch, CSApi.postJSON, CSApi.url, CSApi.wsUrl, or api() and CSAuth.request, which use it. See \"API calls\" in AGENTS.md."
+      }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": [
+        "public/api-base.js"
+      ],
+      "rules": {
+        "no-restricted-syntax": "off"
+      }
+    }
+  ]
 }

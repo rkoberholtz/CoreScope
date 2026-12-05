@@ -50,6 +50,9 @@ type TimeBucket struct {
 	Label  *string `json:"label,omitempty"`
 	Count  int     `json:"count"`
 	Bucket *string `json:"bucket,omitempty"`
+	// Certain is the part of Count that can only be the node (#2260), on
+	// the node analytics timeline; absent elsewhere.
+	Certain *int `json:"certain,omitempty"`
 }
 
 // ─── Stats ─────────────────────────────────────────────────────────────────────
@@ -95,11 +98,25 @@ type StatsResponse struct {
 
 // ─── Scope Stats ───────────────────────────────────────────────────────────────
 
+// ScopeStatsSummary invariants (#2364):
+//
+//	transportTotal = scoped + unscopedTransport           (routes 0, 3)
+//	unscoped       = unscopedTransport + unscopedFlood + unscopedDirect
+//	total          = scoped + unscoped                    (routes 0-3)
+//
+// Unscoped has folded in the non-transport routes since #1838, so it is
+// compared against Total, not TransportTotal. The three Unscoped* fields
+// split it by route so a client can, for example, look at unscoped floods
+// only (DIRECT traffic is not subject to flood-region filtering).
 type ScopeStatsSummary struct {
-	TransportTotal int `json:"transportTotal"`
-	Scoped         int `json:"scoped"`
-	Unscoped       int `json:"unscoped"`
-	UnknownScope   int `json:"unknownScope"`
+	Total             int `json:"total"`
+	TransportTotal    int `json:"transportTotal"`
+	Scoped            int `json:"scoped"`
+	Unscoped          int `json:"unscoped"`
+	UnscopedTransport int `json:"unscopedTransport"`
+	UnscopedFlood     int `json:"unscopedFlood"`
+	UnscopedDirect    int `json:"unscopedDirect"`
+	UnknownScope      int `json:"unknownScope"`
 }
 
 type ScopeRegionCount struct {
@@ -521,6 +538,15 @@ type TimeRangeResp struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	Days int    `json:"days"`
+	// Partial is set when the in-memory store does not reach back to From
+	// (#748): DataFrom is then where its complete data starts, and the
+	// rates in the response cover DataFrom..To instead of the requested
+	// range. DataFromReason says why: "database" (no older packets),
+	// "loading" (background load not there yet) or "memory" (retention,
+	// eviction or the memory cap).
+	DataFrom       string `json:"dataFrom,omitempty"`
+	DataFromReason string `json:"dataFromReason,omitempty"`
+	Partial        bool   `json:"partial,omitempty"`
 }
 
 type SnrTrendEntry struct {
@@ -529,6 +555,20 @@ type SnrTrendEntry struct {
 	RSSI         interface{} `json:"rssi"`
 	ObserverID   interface{} `json:"observer_id"`
 	ObserverName interface{} `json:"observer_name"`
+}
+
+// HeardByObserver is one fixed observer that heard the node directly in the
+// analytics window. SNR fields are nil when no reception carried an SNR;
+// the two change medians are nil unless the change column applies.
+type HeardByObserver struct {
+	ObserverID       string   `json:"observer_id"`
+	ObserverName     string   `json:"observer_name"`
+	Count            int      `json:"count"`
+	MedianSNR        *float64 `json:"medianSnr"`
+	P10SNR           *float64 `json:"p10Snr"`
+	P90SNR           *float64 `json:"p90Snr"`
+	RecentMedianSNR  *float64 `json:"recentMedianSnr"`
+	EarlierMedianSNR *float64 `json:"earlierMedianSnr"`
 }
 
 type PayloadTypeCount struct {
@@ -555,7 +595,9 @@ type HeatmapCell struct {
 }
 
 type ComputedNodeStats struct {
-	AvailabilityPct     float64     `json:"availabilityPct"`
+	// AvailabilityPct and AvgPacketsPerDay are null when the covered
+	// window is shorter than minCoveredHours (#748).
+	AvailabilityPct     *float64    `json:"availabilityPct"`
 	LongestSilenceMs    int         `json:"longestSilenceMs"`
 	LongestSilenceStart interface{} `json:"longestSilenceStart"`
 	SignalGrade         string      `json:"signalGrade"`
@@ -565,7 +607,7 @@ type ComputedNodeStats struct {
 	TotalPackets        int         `json:"totalPackets"`
 	UniqueObservers     int         `json:"uniqueObservers"`
 	UniquePeers         int         `json:"uniquePeers"`
-	AvgPacketsPerDay    float64     `json:"avgPacketsPerDay"`
+	AvgPacketsPerDay    *float64    `json:"avgPacketsPerDay"`
 }
 
 type NodeAnalyticsResponse struct {
@@ -573,6 +615,7 @@ type NodeAnalyticsResponse struct {
 	TimeRange           TimeRangeResp           `json:"timeRange"`
 	ActivityTimeline    []TimeBucket            `json:"activityTimeline"`
 	SnrTrend            []SnrTrendEntry         `json:"snrTrend"`
+	HeardBy             []HeardByObserver       `json:"heardBy"`
 	PacketTypeBreakdown []PayloadTypeCount      `json:"packetTypeBreakdown"`
 	ObserverCoverage    []NodeObserverStatsResp `json:"observerCoverage"`
 	HopDistribution     []HopDistEntry          `json:"hopDistribution"`
@@ -580,6 +623,8 @@ type NodeAnalyticsResponse struct {
 	UptimeHeatmap       []HeatmapCell           `json:"uptimeHeatmap"`
 	ComputedStats       ComputedNodeStats       `json:"computedStats"`
 	ClockSkew           *NodeClockSkew          `json:"clockSkew,omitempty"`
+	// MobileReceptions is set only when clientRxCoverage is enabled.
+	MobileReceptions *MobileReceptionsSummary `json:"mobileReceptions,omitempty"`
 }
 
 // NodeHopPacket is one flood packet this node forwarded, with the hop count
@@ -673,12 +718,6 @@ type TopPair struct {
 	PubkeyB interface{} `json:"pubkeyB"`
 }
 
-type HopsVsSnr struct {
-	Hops   int     `json:"hops"`
-	Count  int     `json:"count"`
-	AvgSnr float64 `json:"avgSnr"`
-}
-
 type ObserverRef struct {
 	ID   string      `json:"id"`
 	Name interface{} `json:"name"`
@@ -733,7 +772,6 @@ type TopologyResponse struct {
 	HopDistribution  []TopologyHopDist         `json:"hopDistribution"`
 	TopRepeaters     []TopRepeater             `json:"topRepeaters"`
 	TopPairs         []TopPair                 `json:"topPairs"`
-	HopsVsSnr        []HopsVsSnr               `json:"hopsVsSnr"`
 	Observers        []ObserverRef             `json:"observers"`
 	PerObserverReach map[string]*ObserverReach `json:"perObserverReach"`
 	MultiObsNodes    []MultiObsNode            `json:"multiObsNodes"`
@@ -781,17 +819,15 @@ type DistanceSummary struct {
 }
 
 type DistanceHop struct {
-	FromName  string      `json:"fromName"`
-	FromPk    string      `json:"fromPk"`
-	ToName    string      `json:"toName"`
-	ToPk      string      `json:"toPk"`
-	Dist      float64     `json:"dist"`
-	Type      string      `json:"type"`
-	BestSnr   interface{} `json:"bestSnr"`
-	MedianSnr interface{} `json:"medianSnr"`
-	ObsCount  int         `json:"obsCount"`
-	Hash      string      `json:"hash"`
-	Timestamp string      `json:"timestamp"`
+	FromName  string  `json:"fromName"`
+	FromPk    string  `json:"fromPk"`
+	ToName    string  `json:"toName"`
+	ToPk      string  `json:"toPk"`
+	Dist      float64 `json:"dist"`
+	Type      string  `json:"type"`
+	ObsCount  int     `json:"obsCount"`
+	Hash      string  `json:"hash"`
+	Timestamp string  `json:"timestamp"`
 }
 
 type DistancePathHop struct {
@@ -930,6 +966,9 @@ type ChannelResp struct {
 
 type ChannelListResponse struct {
 	Channels []map[string]interface{} `json:"channels"`
+	// ApprovedChannels is set only when channel proposals are on (then
+	// always, [] included); nil keeps the response unchanged when off.
+	ApprovedChannels *[]string `json:"approvedChannels,omitempty"`
 }
 
 type ChannelMessageResp struct {
@@ -984,6 +1023,15 @@ type ObserverResp struct {
 	// field). UI tri-state badge renders nothing when nil so legacy
 	// rows don't masquerade as confirmed repeaters (PR #1624 MAJOR-2).
 	CanRelay *bool `json:"can_relay,omitempty"`
+	// RadioHistory is every setting the observer reported, oldest first
+	// (#1869). Only on GET /api/observers/{id}.
+	RadioHistory []RadioStint `json:"radio_history,omitempty"`
+	// Latest /neighbors report (#2270): when it arrived and how many
+	// neighbors it named; absent when the observer never sent one.
+	NeighborsReportAt *string `json:"neighbors_report_at,omitempty"`
+	NeighborsCount    *int    `json:"neighbors_count,omitempty"`
+	// The report itself, GET /api/observers/{id} only (#2271).
+	NeighborReport *ObserverNeighborReport `json:"neighbor_report,omitempty"`
 }
 
 type ObserverListResponse struct {
@@ -1082,7 +1130,41 @@ type ClientConfigResponse struct {
 	MapDarkTileProvider string                 `json:"mapDarkTileProvider,omitempty"` // deprecated. TODO: remove after v3.5.0
 	Customizer          CustomizerClientConfig `json:"customizer"`
 	ClientRxCoverage    bool                   `json:"clientRxCoverage"`
-	PathTrust           *PathTrustConfig       `json:"pathTrust,omitempty"`
+	ClientRfSamples     bool                   `json:"clientRfSamples"`
+	// Present (true) only when clientRxCoverage.requireLinkedCompanion is set
+	// and user management is on: CoreDrive RX then holds its queue until
+	// its companion is linked.
+	ClientRxRequireLinkedCompanion bool `json:"clientRxRequireLinkedCompanion,omitempty"`
+	// Present only when clientRxCoverage is on and clientRxCoverage.appUrl
+	// is a valid https URL: the coverage page shows it as a QR code.
+	ClientRxAppURL string           `json:"clientRxAppUrl,omitempty"`
+	PathTrust      *PathTrustConfig `json:"pathTrust,omitempty"`
+	// Present only when user management is on, so the payload is unchanged
+	// for every instance that leaves it off.
+	UserManagement *ClientUserManagement `json:"userManagement,omitempty"`
+	// Present only when los.enabled: the map route view's line-of-sight
+	// defaults (los_config.go).
+	LOS *LOSClientConfig `json:"los,omitempty"`
+	// Present only when planner.enabled (planner_config.go).
+	Planner *PlannerClientConfig `json:"planner,omitempty"`
+	// Present only when ducting.enabled (ducting_config.go).
+	Ducting *DuctingClientConfig `json:"ducting,omitempty"`
+}
+
+// ClientUserManagement tells the frontend that accounts exist, and whether
+// channel proposals and node notifications are on. CompanionLinking says the
+// device-token and companion routes exist: CoreDrive RX shows its login only
+// then, because an older CoreScope answers those paths with the SPA page.
+// RepeaterTokens says device tokens may ask for the repeater scopes and that
+// repeater edits take a baseRevision; a client offers native claims and
+// edits only then.
+type ClientUserManagement struct {
+	Enabled          bool `json:"enabled"`
+	ChannelProposals bool `json:"channelProposals,omitempty"`
+	Notifications    bool `json:"notifications,omitempty"`
+	CompanionLinking bool `json:"companionLinking,omitempty"`
+	ObserverLogins   bool `json:"observerLogins,omitempty"`
+	RepeaterTokens   bool `json:"repeaterTokens,omitempty"`
 }
 
 // CustomizerClientConfig is the operator-side customizer-modal knobs that

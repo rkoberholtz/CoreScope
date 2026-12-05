@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,7 @@ type Config struct {
 	HashChannels         []string                    `json:"hashChannels,omitempty"`
 	HashRegions          []string                    `json:"hashRegions,omitempty"`
 	AutoRegionKeys       *AutoRegionKeysConfig       `json:"autoRegionKeys,omitempty"`
+	CatalogKeys          *CatalogKeysConfig          `json:"catalogKeys,omitempty"`
 	Retention            *RetentionConfig            `json:"retention,omitempty"`
 	Metrics              *MetricsConfig              `json:"metrics,omitempty"`
 	Runtime              *RuntimeConfig              `json:"runtime,omitempty"`
@@ -63,6 +65,7 @@ type Config struct {
 	ClientRxObservations *ClientRxObservationsConfig `json:"clientRxObservations,omitempty"`
 	ClientRfSamples      *ClientRfSamplesConfig      `json:"clientRfSamples,omitempty"`
 	ClientRegions        *ClientRegionsConfig        `json:"clientRegions,omitempty"`
+	ClientNodeNames      *ClientNodeNamesConfig      `json:"clientNodeNames,omitempty"`
 	GeoFilter            *GeoFilterConfig            `json:"geo_filter,omitempty"`
 	// PathTrust configures the minimum path-hash prefix length trusted as
 	// mapping/topology evidence (issue #1784).
@@ -110,6 +113,11 @@ type Config struct {
 	// (#1608). Received messages are drained once the write path is ready.
 	// 0 / unset => default. Bounded memory.
 	IngestBufferSize int `json:"ingestBufferSize,omitempty"`
+
+	// UserManagement is the part of the shared userManagement block the
+	// ingestor reads: where users.db is and whether approved hashtag channels
+	// are decrypted. Everything else in the block belongs to the server.
+	UserManagement *UserManagementConfig `json:"userManagement,omitempty"`
 }
 
 // NeighborEdgesDaysOrDefault returns the configured pruning window or 5.
@@ -158,6 +166,23 @@ func (f *ForeignAdvertConfig) IsDropMode() bool {
 // ClientRxCoverageConfig controls the opt-in mobile client-RX coverage feature.
 type ClientRxCoverageConfig struct {
 	Enabled bool `json:"enabled"`
+	// RequireLinkedCompanion drops every meshcore/client/<pubkey>/...
+	// message whose companion no user linked (linked_companions.go). In
+	// effect only with userManagement.enabled.
+	RequireLinkedCompanion bool `json:"requireLinkedCompanion,omitempty"`
+}
+
+// RequireLinkedCompanionSet reports whether
+// clientRxCoverage.requireLinkedCompanion is set, whatever userManagement
+// says (startup uses it to warn when the setting is ignored).
+func (c *Config) RequireLinkedCompanionSet() bool {
+	return c.ClientRxCoverage != nil && c.ClientRxCoverage.RequireLinkedCompanion
+}
+
+// RequireLinkedCompanion reports whether the linked-only filter is in
+// effect: the setting and userManagement.enabled both on.
+func (c *Config) RequireLinkedCompanion() bool {
+	return c.RequireLinkedCompanionSet() && c.UserManagement != nil && c.UserManagement.Enabled
 }
 
 // ClientRxCoverageEnabled reports whether the opt-in mobile client-RX coverage
@@ -200,6 +225,18 @@ func (c *Config) ClientRegionsEnabled() bool {
 	return c.ClientRegions != nil && c.ClientRegions.Enabled
 }
 
+// ClientNodeNamesConfig controls the opt-in node-name answer stream
+// (meshcore/client/<pubkey>/names).
+type ClientNodeNamesConfig struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ClientNodeNamesEnabled reports whether node-name answers are recorded.
+// Default false.
+func (c *Config) ClientNodeNamesEnabled() bool {
+	return c.ClientNodeNames != nil && c.ClientNodeNames.Enabled
+}
+
 // RetentionConfig controls how long stale nodes are kept before being moved to inactive_nodes.
 type RetentionConfig struct {
 	NodeDays     int `json:"nodeDays"`
@@ -231,6 +268,27 @@ type RetentionConfig struct {
 	// region-discovery stream would otherwise grow without limit. Consumed by
 	// Task 6's pruner.
 	ClientRegionsDays int `json:"clientRegionsDays"`
+	// ClientNodeNamesDays is the retention window (by observed_at) for the
+	// client_node_names table; 0 disables.
+	ClientNodeNamesDays int `json:"clientNodeNamesDays"`
+	// HopIndexDays turns on the observation_hops inverted index (the
+	// accelerator behind /api/nodes/{pk}/reach) and bounds it to this many
+	// days. 0 or unset = off: no table, no triggers, and a previously installed
+	// index is removed at startup. The index costs roughly 200 bytes per
+	// observation (about 30% of the observations table, measured on a real
+	// 10M-observation database; real paths average 10 to 12 hops) plus a
+	// trigger on every observation insert. Reach windows longer than this fall
+	// back to the substring scan.
+	HopIndexDays int `json:"hopIndexDays"`
+}
+
+// HopIndexDaysOrZero returns retention.hopIndexDays, or 0 (off) when unset.
+// LoadConfig rejects negative values, so none reach here from a config file.
+func (c *Config) HopIndexDaysOrZero() int {
+	if c.Retention != nil && c.Retention.HopIndexDays > 0 {
+		return c.Retention.HopIndexDays
+	}
+	return 0
 }
 
 // PacketDaysOrZero returns the configured retention.packetDays or 0
@@ -285,6 +343,15 @@ func (c *Config) ClientRegionsDaysOrZero() int {
 	return 0
 }
 
+// ClientNodeNamesDaysOrZero returns retention.clientNodeNamesDays or 0
+// (disabled) if not set.
+func (c *Config) ClientNodeNamesDaysOrZero() int {
+	if c.Retention != nil && c.Retention.ClientNodeNamesDays > 0 {
+		return c.Retention.ClientNodeNamesDays
+	}
+	return 0
+}
+
 // MetricsConfig controls observer metrics collection.
 type MetricsConfig struct {
 	SampleIntervalSec int `json:"sampleIntervalSec"`
@@ -308,6 +375,23 @@ func (c *Config) IncrementalVacuumPages() int {
 		return c.DB.IncrementalVacuumPages
 	}
 	return 1024
+}
+
+// AnalysisLimit returns the per-index row cap for the planner stats refresh
+// (#2058). A negative setting disables the refresh; zero means unset, matching
+// IncrementalVacuumPages above.
+//
+// 10000 rather than the 400 SQLite's documentation offers: measured on the
+// 9.4 GB staging database, 400 and 1000 leave the channel-query plan exactly as
+// it was, 10000 produces the same plan as an unbounded ANALYZE, and it costs 2.0s
+// against that ANALYZE's 242.9s, both timed warm. The full ladder, and the cold
+// figure that matters at startup, are in Store.RefreshPlannerStats and
+// Store.EnsurePlannerStats.
+func (c *Config) AnalysisLimit() int {
+	if c.DB != nil && c.DB.AnalysisLimit != 0 {
+		return c.DB.AnalysisLimit
+	}
+	return 10000
 }
 
 // ShouldValidateSignatures returns true (default) unless explicitly disabled.
@@ -499,6 +583,11 @@ func LoadConfig(path string) (*Config, error) {
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			return nil, fmt.Errorf("parsing config %s: %w", path, err)
 		}
+		// observerDays reads -1 as "keep forever"; here a negative value would
+		// silently remove the index, so refuse it instead.
+		if cfg.Retention != nil && cfg.Retention.HopIndexDays < 0 {
+			return nil, fmt.Errorf("config %s: retention.hopIndexDays is %d; it must be 0 (off) or a number of days", path, cfg.Retention.HopIndexDays)
+		}
 	}
 
 	// Env var overrides
@@ -596,6 +685,50 @@ const autoRegionKeysDefaultMaxDerived = 256
 // is irrelevant and a tighter interval only burns queries.
 const autoRegionKeysDefaultRefreshMinutes = 15
 
+// UserManagementConfig is the ingestor's view of userManagement.
+type UserManagementConfig struct {
+	Enabled          bool                    `json:"enabled"`
+	DBPath           string                  `json:"dbPath,omitempty"`
+	ChannelProposals *ChannelProposalsConfig `json:"channelProposals,omitempty"`
+}
+
+// ChannelProposalsConfig is the ingestor's view of
+// userManagement.channelProposals.
+type ChannelProposalsConfig struct {
+	Enabled     bool `json:"enabled"`
+	MaxApproved int  `json:"maxApproved,omitempty"`
+}
+
+const defaultMaxApprovedChannels = 128
+
+// ApprovedChannelsEnabled reports whether approved hashtag channels from
+// users.db are decrypted: user management and channel proposals both on.
+func (c *Config) ApprovedChannelsEnabled() bool {
+	u := c.UserManagement
+	return u != nil && u.Enabled && u.ChannelProposals != nil && u.ChannelProposals.Enabled
+}
+
+// ApprovedChannelsMax caps the approved keys read from users.db; absent,
+// zero or negative means the default, as on the server.
+func (c *Config) ApprovedChannelsMax() int {
+	u := c.UserManagement
+	if u == nil || u.ChannelProposals == nil || u.ChannelProposals.MaxApproved <= 0 {
+		return defaultMaxApprovedChannels
+	}
+	return u.ChannelProposals.MaxApproved
+}
+
+// UsersDBPath resolves users.db with the server's rule: userManagement.dbPath,
+// else users.db next to the analyzer database.
+func (c *Config) UsersDBPath() string {
+	if c.UserManagement != nil {
+		if p := strings.TrimSpace(c.UserManagement.DBPath); p != "" {
+			return p
+		}
+	}
+	return filepath.Join(filepath.Dir(c.DBPath), "users.db")
+}
+
 // AutoRegionKeysEnabled reports whether region keys may be derived from
 // declared-region answers. Default false.
 func (c *Config) AutoRegionKeysEnabled() bool {
@@ -621,4 +754,107 @@ func (c *Config) AutoRegionKeysRefreshMinutes() int {
 		return autoRegionKeysDefaultRefreshMinutes
 	}
 	return c.AutoRegionKeys.RefreshMinutes
+}
+
+// CatalogKeysConfig controls the opt-in catalogue key tier (#2107): channel
+// and region names from a public catalogue become keys only once traffic
+// already stored on this instance confirms them. Default off; an absent block
+// leaves behaviour unchanged.
+//
+// TOP-LEVEL BLOCK, a sibling of hashChannels/hashRegions — config loading is
+// plain json.Unmarshal, so a mis-nested key is silently ignored.
+type CatalogKeysConfig struct {
+	Enabled bool `json:"enabled"`
+	// URL is an https URL or a local file path (plain http is accepted and
+	// logged as a warning). Read up to 8 MiB. Accepted shapes: the
+	// knownChannelsUrl catalogue ({"countries":{...}}) and
+	// {"channels":[{"n","s"}],"regions":[...]}.
+	URL            string `json:"url"`
+	RefreshMinutes int    `json:"refreshMinutes"`
+	// Channels / Regions switch the two gates separately; both default on
+	// when the block is enabled.
+	Channels *bool `json:"channels,omitempty"`
+	Regions  *bool `json:"regions,omitempty"`
+	// AutoPromoteRegions puts confirmed region names in force. Off by
+	// default: they are recorded as proposed and an operator confirms them
+	// by adding them to hashRegions. Turning it off later does not demote
+	// regions already promoted; docs/catalogue-keys.md has how to revert one.
+	AutoPromoteRegions bool `json:"autoPromoteRegions"`
+	// IncludeExplicitSecrets admits catalogue channels whose key is not
+	// derived from "#name" (shared private keys). Off by default. When on,
+	// private channels whose secrets a public catalogue lists are decrypted
+	// and shown in plaintext once traffic confirms them.
+	IncludeExplicitSecrets bool    `json:"includeExplicitSecrets"`
+	ChannelMinHits         int     `json:"channelMinHits"`
+	RegionMinHits          int     `json:"regionMinHits"`
+	RegionWindowDays       int     `json:"regionWindowDays"`
+	RegionAlpha            float64 `json:"regionAlpha"`
+	MaxPromoted            int     `json:"maxPromoted"`
+}
+
+const (
+	catalogKeysDefaultRefreshMinutes = 1440
+	catalogKeysDefaultChannelMinHits = 1
+	catalogKeysDefaultRegionMinHits  = 3
+	catalogKeysDefaultWindowDays     = 14
+	// catalogKeysDefaultAlpha is the expected number of wrongly confirmed
+	// region names per gate run that the threshold allows (see
+	// regionEvidenceThreshold).
+	catalogKeysDefaultAlpha = 0.05
+	// catalogKeysDefaultMaxPromoted caps each promoted tier, for the same
+	// reason autoRegionKeysDefaultMaxDerived caps the derived one: every key
+	// is one more HMAC per packet.
+	catalogKeysDefaultMaxPromoted = 256
+)
+
+// catalogKeySettings is CatalogKeysConfig with every default resolved.
+type catalogKeySettings struct {
+	url                    string
+	refresh                time.Duration
+	channels, regions      bool
+	autoPromoteRegions     bool
+	includeExplicitSecrets bool
+	channelMinHits         int
+	regionMinHits          int
+	regionWindow           time.Duration
+	regionAlpha            float64
+	maxPromoted            int
+}
+
+// CatalogKeysEnabled reports whether the catalogue tier runs: the block is
+// enabled and names a source.
+func (c *Config) CatalogKeysEnabled() bool {
+	return c.CatalogKeys != nil && c.CatalogKeys.Enabled && strings.TrimSpace(c.CatalogKeys.URL) != ""
+}
+
+// CatalogKeysSettings resolves the block. Zero or negative numbers mean the
+// default: after json.Unmarshal they are indistinguishable from "omitted".
+func (c *Config) CatalogKeysSettings() catalogKeySettings {
+	k := CatalogKeysConfig{}
+	if c.CatalogKeys != nil {
+		k = *c.CatalogKeys
+	}
+	pick := func(v, def int) int {
+		if v <= 0 {
+			return def
+		}
+		return v
+	}
+	s := catalogKeySettings{
+		url:                    strings.TrimSpace(k.URL),
+		refresh:                time.Duration(pick(k.RefreshMinutes, catalogKeysDefaultRefreshMinutes)) * time.Minute,
+		channels:               k.Channels == nil || *k.Channels,
+		regions:                k.Regions == nil || *k.Regions,
+		autoPromoteRegions:     k.AutoPromoteRegions,
+		includeExplicitSecrets: k.IncludeExplicitSecrets,
+		channelMinHits:         pick(k.ChannelMinHits, catalogKeysDefaultChannelMinHits),
+		regionMinHits:          pick(k.RegionMinHits, catalogKeysDefaultRegionMinHits),
+		regionWindow:           time.Duration(pick(k.RegionWindowDays, catalogKeysDefaultWindowDays)) * 24 * time.Hour,
+		regionAlpha:            k.RegionAlpha,
+		maxPromoted:            pick(k.MaxPromoted, catalogKeysDefaultMaxPromoted),
+	}
+	if !(s.regionAlpha > 0 && s.regionAlpha < 1) {
+		s.regionAlpha = catalogKeysDefaultAlpha
+	}
+	return s
 }
