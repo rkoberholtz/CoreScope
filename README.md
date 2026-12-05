@@ -43,8 +43,10 @@ What the fork adds:
   [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
   gurton-thego, inside channel messages. A message that is one whole tune
   becomes a small player (Play/Stop, Loop, length, tempo, voices) in Channels
-  and the Packets detail pane, with the text kept underneath; nothing plays
-  until you click; the player loads only when a tune is on screen. Uses code
+  and the Packets detail pane, and reads `[Tune]` in the channel list. The
+  `sq1:` text is hidden behind a Text button, with Copy, to send it again.
+  Nothing plays until you click; the player loads only when a tune is on
+  screen. Uses code
   from meshseq: its reference decoder and synth
   [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/site/sq1-player.js)
   and its [test vectors](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/test-vectors.json),
