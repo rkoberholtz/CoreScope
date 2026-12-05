@@ -7,9 +7,10 @@
 > **This is a fork of [Kpa-clawbot/CoreScope](https://github.com/Kpa-clawbot/CoreScope).**
 > Everything below this box is upstream's README. The box lists what the fork adds.
 
-**Image:** `ghcr.io/rkoberholtz/corescope:latest` (amd64 only). Each night, the
-[`fork-nightly`](.github/workflows/fork-nightly.yml) workflow merges upstream's
-`master` and the feature branches below into `deploy`, then runs upstream's own
+**Image:** `ghcr.io/rkoberholtz/corescope:latest` (amd64 only). Once a day, and on
+each push to `deploy`, the [`fork-nightly`](.github/workflows/fork-nightly.yml)
+workflow merges upstream's `master` and the features below
+([`features.txt`](.github/fork/features.txt)) into `deploy`, then runs upstream's own
 Go, race and E2E test jobs on the result. Only a build that passes is published as
 `:latest`, `:<commit>` and `:<version>`. After a merge conflict or a failed test,
 `:latest` stays on the last good image, and the badge above turns red. The version reads
@@ -41,8 +42,8 @@ What the fork adds:
 - **Nightly image CI** (fork-only, on `deploy`): `.github/workflows/fork-nightly.yml`
   and `.github/fork/`. It never goes upstream.
 
-The nightly build fails if a branch it merges has no entry here, or if an entry
-names a branch it no longer merges (`.github/fork/check-fork-readme.py`).
+The build fails if a feature it merges has no entry here, or if an entry names
+a branch it no longer merges (`.github/fork/check-fork-readme.py`).
 <!-- fork-features:end -->
 
 [![Go Server Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Kpa-clawbot/CoreScope/badges/go-server-coverage.json)](https://github.com/Kpa-clawbot/CoreScope/actions/workflows/deploy.yml)

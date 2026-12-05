@@ -1,0 +1,9 @@
+# Features fork-nightly merges into deploy after upstream/master, in this order.
+# One per line: a branch of this fork, or `<branch> pr=<number>` for an open
+# upstream pull request the fork carries until upstream merges it (the branch is
+# the fork's mirror of the PR head last merged; the workflow moves it, and
+# retires the line and its README entry once upstream merges the PR).
+# Every line needs a README entry: see .github/fork/check-fork-readme.py.
+feat/region-scope-contours
+feat/audio-voices
+feat/fork-version-links

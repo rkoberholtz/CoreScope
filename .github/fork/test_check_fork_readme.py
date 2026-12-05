@@ -72,14 +72,29 @@ class Main(unittest.TestCase):
         self.assertIn("::error file=", out)
 
 
+    def test_features_file(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as feats:
+            feats.write("# comment\nfeat/a\nfeat/b pr=12\n")
+        self.addCleanup(os.unlink, feats.name)
+        code, out = self.run_main(readme("feat/a", "feat/b"), ["--features", feats.name])
+        self.assertEqual(code, 0, out)
+        self.assertIn("lists all 2", out)
+
+
 class RealFiles(unittest.TestCase):
-    def test_repo_readme_matches_workflow(self):
-        """The checked-in README must list exactly the workflow's FEATURE_BRANCHES."""
-        with open(os.path.join(REPO, ".github/workflows/fork-nightly.yml"), encoding="utf-8") as f:
-            line = next(l for l in f if l.strip().startswith("FEATURE_BRANCHES:"))
-        branches = line.split(":", 1)[1].split()
+    def test_repo_readme_matches_features_file(self):
+        """The checked-in README must list exactly the branches in features.txt."""
+        with open(os.path.join(REPO, ".github/fork/features.txt"), encoding="utf-8") as f:
+            branches = [x["branch"] for x in cfr.parse_features(f.read())]
         with open(os.path.join(REPO, "README.md"), encoding="utf-8") as f:
             self.assertEqual(cfr.problems(f.read(), branches), [])
+
+    def test_workflow_reads_the_features_file(self):
+        """No second list in the workflow to drift from features.txt."""
+        with open(os.path.join(REPO, ".github/workflows/fork-nightly.yml"), encoding="utf-8") as f:
+            wf = f.read()
+        self.assertNotIn("FEATURE_BRANCHES", wf)
+        self.assertIn("check-fork-readme.py --features .github/fork/features.txt", wf)
 
 
 if __name__ == "__main__":

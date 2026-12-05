@@ -1,7 +1,7 @@
 name: Nightly fork image
 
 # Fork-only. Once a day, on a push to deploy, or by hand: merge upstream/master
-# and the feature branches into deploy, run upstream's own test jobs (read from deploy.yml by
+# and the features in .github/fork/features.txt into deploy, run upstream's own test jobs (read from deploy.yml by
 # .github/fork/run-upstream-job.py) on the result, build the amd64 image, and
 # only when everything passed move deploy forward and publish :<sha> + :latest.
 #
@@ -12,6 +12,12 @@ name: Nightly fork image
 # the daily run picks those up; a push to deploy (its own CI files, the README)
 # builds at once. This workflow's own push to deploy starts one more run, which
 # the concurrency group holds until the image is out, so it finds nothing new.
+#
+# A feature can be an open upstream pull request (`<branch> pr=<n>`): each run
+# merges the PR's latest head, and once upstream merges the PR the feature is
+# retired (taken back out of deploy, its line and README entry removed) so the
+# version upstream merged comes in with upstream/master. A head that touches CI
+# or build files is not merged. See .github/fork/fork_features.py.
 #
 # Nothing is pushed to deploy or the registry on a merge conflict or a failed
 # test; :latest stays on the last good image. GitHub emails a failed scheduled
@@ -43,7 +49,6 @@ concurrency:
 env:
   IMAGE: ghcr.io/rkoberholtz/corescope
   UPSTREAM_URL: https://github.com/Kpa-clawbot/CoreScope.git
-  FEATURE_BRANCHES: feat/region-scope-contours feat/audio-voices feat/fork-version-links
   # The fork owner: perf.js links a +owner build's commits to github.com/<owner>/CoreScope.
   VERSION_SUFFIX: rkoberholtz
 
@@ -57,6 +62,8 @@ jobs:
       short: ${{ steps.merge.outputs.short }}
       app_version: ${{ steps.merge.outputs.app_version }}
       version_tag: ${{ steps.merge.outputs.version_tag }}
+      mirrors: ${{ steps.merge.outputs.mirrors }}
+      retired: ${{ steps.merge.outputs.retired }}
       go_version: ${{ steps.versions.outputs.go_version }}
       node_version: ${{ steps.versions.outputs.node_version }}
       shards: ${{ steps.versions.outputs.shards }}
@@ -70,10 +77,18 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.FORK_PUSH_TOKEN }}
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install --quiet pyyaml
+
       - name: Merge
         id: merge
         env:
           FORCE: ${{ inputs.force }}
+          # Reads the carried PRs' state from upstream (public, read-only).
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -82,7 +97,12 @@ jobs:
           git fetch --no-tags upstream master
           git fetch upstream '+refs/tags/v*:refs/tags/v*'
           before=$(git rev-parse HEAD)
-          for ref in upstream/master $(printf 'origin/%s ' $FEATURE_BRANCHES); do
+          # The features to merge after upstream/master. Carried PRs: fetches
+          # their heads, and may commit a retire or replace step on deploy.
+          python .github/fork/fork_features.py --out "$RUNNER_TEMP/plan"
+          refs=$(sed -n 's/^refs=//p' "$RUNNER_TEMP/plan")
+          grep -E '^(mirrors|retired)=' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+          for ref in upstream/master $refs; do
             if ! git merge --no-edit "$ref"; then
               echo "::error::Merging $ref into deploy conflicts in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
               {
@@ -122,18 +142,14 @@ jobs:
             echo "version_tag=${app_version//+/-}"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Test fork tooling, check the README, read versions from deploy.yml
         id: versions
         run: |
-          pip install --quiet pyyaml
           python .github/fork/test_run_upstream_job.py
           python .github/fork/test_check_fork_readme.py
-          # README's fork section must list exactly the branches merged above.
-          python .github/fork/check-fork-readme.py $FEATURE_BRANCHES
+          python .github/fork/test_fork_features.py
+          # README's fork section must list exactly the features in features.txt.
+          python .github/fork/check-fork-readme.py --features .github/fork/features.txt
           python .github/fork/run-upstream-job.py --versions | tee -a "$GITHUB_OUTPUT"
 
   go-test:
@@ -284,6 +300,17 @@ jobs:
         # Plain push: if someone pushed deploy since the merge, this fails
         # instead of overwriting it, and tonight's image is not published.
         run: git push origin "$SHA:refs/heads/deploy"
+
+      - name: Move the carried PRs' mirror branches, delete retired ones
+        if: needs.merge.outputs.mirrors != '' || needs.merge.outputs.retired != ''
+        env:
+          MIRRORS: ${{ needs.merge.outputs.mirrors }}
+          RETIRED: ${{ needs.merge.outputs.retired }}
+        run: |
+          set -euo pipefail
+          # branch=sha: the PR head this build merged (an ancestor of $SHA).
+          for m in $MIRRORS; do git push --force origin "${m#*=}:refs/heads/${m%%=*}"; done
+          for b in $RETIRED; do git push origin --delete "$b" || true; done
 
       - uses: docker/login-action@v3
         with:
