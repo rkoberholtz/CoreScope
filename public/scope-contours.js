@@ -20,26 +20,26 @@
    carrying counts only for regions on it (carriedScopes). The click box
    says which evidence each member has.
 
-   The area is schematic, drawn from what is known and nothing more:
-   - an octagon with rounded corners, of a fixed radius, round every member: one radius for the
-     whole mesh (4 km unless mapDefaults.contours.radiusKm says otherwise),
-     or the member's own from mapDefaults.contours.radii, set by an operator
-     who knows the site;
-   - a narrow band between two members that hear each other (a link in the
-     neighbor graph heard in either direction, never an ambiguous one) when
-     their octagons do not already meet. It is narrower than an octagon on
-     purpose: a link proves the far end heard the near one, not that the
-     ground between them is covered.
+   The area is schematic, drawn from what is known and nothing more. Every
+   member is a circle of a fixed radius: one radius for the whole mesh (4 km
+   unless mapDefaults.contours.radiusKm says otherwise), or the member's own
+   from mapDefaults.contours.radii, set by an operator who knows the site.
+   Each linked group of a scope's members (linkedGroups: joined by links in
+   the neighbor graph heard either way, never an ambiguous one) is
+   shrink-wrapped (scope-geometry.js wrapShapes): its circles, with every
+   gap, bay and notch narrower than 15 km between them filled. Members of
+   one group further apart than that are drawn as separate islands, and
+   nothing is drawn between two groups: a scoped flood crosses from one
+   repeater to another only through a repeater that forwards the scope.
    How far a repeater really reaches is not modelled. Earlier versions
    estimated it from terrain, path loss and link distances; held against the
    receptions the mesh actually logged, that did little better than a
    circle of the same area and drew a precise-looking edge the data could
    not support.
 
-   A scope's shapes are filled as one area and outlined once round the
-   outside (scope-geometry.js). They are cached by what they are built from
-   (members, positions, radii, links), so scopes with the same members share
-   one, and nothing is rebuilt until one of those changes.
+   Each group's outline is cached by what it is built from (members,
+   positions, radii), so scopes with the same group share one, and nothing
+   is rebuilt until one of those changes.
 
    Hover and click are hit-tested from the map's own events, not from the
    areas: the live map draws canvases above them, and overlapping scopes
@@ -49,21 +49,16 @@
    The areas take no pointer events, so they never block a click on
    anything else.
 
-   The radius, the band width and the pulse duration are set in config.json
-   or fixed for now; exposing them in the customizer is a follow-up. */
+   The radius is set in config.json; the 15 km wrap gap and the pulse
+   duration are fixed for now; exposing them in the customizer is a follow-up. */
 (function () {
   'use strict';
 
-  // The octagon radius when the operator sets none, and the limits a
+  // The circle radius when the operator sets none, and the limits a
   // configured one is held to (the server applies the same).
   var DEFAULT_RADIUS_M = 4000;
   var MIN_RADIUS_M = 500;
   var MAX_RADIUS_M = 30000;
-  // A link band's full width when the operator sets none: this fraction of
-  // the radius, so it reads as a link, not as an area.
-  var TUBE_RATIO = 1 / 3;
-  var MIN_TUBE_M = 200;
-  var MAX_TUBE_M = 10000;
   var DEFAULT_PULSE_MS = 1500;
   // From scope-geometry.js, loaded first.
   var G = window.ScopeGeometry;
@@ -399,15 +394,15 @@
   }
 
   // createOverlay owns the layer, the cache, hover and the pulses for one
-  // Leaflet map. opts: radiusM and tubeWidthM (fixed, for tests; otherwise
+  // Leaflet map. opts: radiusM (fixed, for tests; otherwise
   // the defaults until the map config says), pulseMs, loadLinks (() =>
   // Promise of neighbor graph edges), loadMapConfig (() => Promise of
-  // /api/config/map, whose contours holds radiusKm, tubeWidthKm and radii,
+  // /api/config/map, whose contours holds radiusKm and radii,
   // { pubkey or prefix: km }; nothing is drawn until it has answered, so an
   // area never jumps from the default radius to the configured one), and
   // setTimeout/clearTimeout/raf for tests.
   //   setNodes(nodes)   new node list; rebuilds changed scopes when visible
-  //   setLinks(edges)   neighbor graph edges the bands follow
+  //   setLinks(edges)   neighbor graph edges that join members into groups
   //   setVisible(bool)  adds or removes the layer; computes lazily
   //   setOnly(scope)    draw one scope ('' = all)
   //   setHidden(names)  scopes not to draw
@@ -418,7 +413,6 @@
   function createOverlay(L, map, opts) {
     opts = opts || {};
     var radiusM = opts.radiusM || DEFAULT_RADIUS_M;
-    var tubeWidthM = opts.tubeWidthM || 0; // 0: TUBE_RATIO of the radius
     var radii = {};        // operator radii, { key or prefix: metres }
     var radiiKeys = [];
     var configState = opts.loadMapConfig ? 'needed' : 'done'; // → 'asked' → 'done'
@@ -468,7 +462,6 @@
       }
       return best ? radii[best] : radiusM;
     }
-    function tubeHalfM() { return (tubeWidthM || radiusM * TUBE_RATIO) / 2; }
 
     function loadConfig() {
       if (configState !== 'needed') return;
@@ -477,8 +470,6 @@
         var c = (cfg && cfg.contours) || {};
         var r = clampNum(c.radiusKm, MIN_RADIUS_M / 1000, MAX_RADIUS_M / 1000);
         if (r != null && !opts.radiusM) radiusM = r * 1000;
-        var t = clampNum(c.tubeWidthKm, MIN_TUBE_M / 1000, MAX_TUBE_M / 1000);
-        if (t != null && !opts.tubeWidthM) tubeWidthM = t * 1000;
         var own = c.radii || {};
         Object.keys(own).forEach(function (k) {
           var v = clampNum(own[k], MIN_RADIUS_M / 1000, MAX_RADIUS_M / 1000);
@@ -495,74 +486,52 @@
     var colours = new Map(); // scope → colour, set each render
     function colourOf(scope) { return colours.get(scope) || 1; }
 
-    // area builds, or finds in the cache, the shapes of one scope's members:
-    // an octagon each and a band for each link between two of them. The key
-    // is order-free and cheap: how many members and links, and the sum and
-    // xor of a hash of each member (key, position, radius) and each link.
+    // area builds, or finds in the cache, the shrink-wrapped outline of
+    // one linked group: an array of rings (more than one when its members
+    // are further apart than the wrap gap). The key is order-free and cheap:
+    // how many members, and the sum and xor of a hash of each member's key,
+    // position and radius.
     function area(members) {
-      var idx = new Map(), items = [], pairs = [];
-      var sum = 0, xor = 0, h;
-      function mix(v) { h = Math.imul(h ^ (v | 0), 16777619); }
-      function mixStr(s) { for (var c = 0; c < s.length; c++) mix(s.charCodeAt(c)); }
-      function fold() { sum = (sum + (h >>> 0)) % 4294967296; xor ^= h; }
-      members.forEach(function (n, i) {
+      var shapes = [];
+      var sum = 0, xor = 0;
+      members.forEach(function (n) {
         var p = position(n), r = radiusOf(n);
-        idx.set(n.public_key, i);
-        items.push({ lat: p[0], lon: p[1], r: r });
-        h = 2166136261; mixStr(n.public_key); mix(Math.round(p[0] * 1e6)); mix(Math.round(p[1] * 1e6)); mix(Math.round(r));
-        fold();
+        shapes.push(G.circle(p[0], p[1], r));
+        var h = 2166136261, k = n.public_key + '|' + Math.round(p[0] * 1e6) + '|' + Math.round(p[1] * 1e6) + '|' + Math.round(r);
+        for (var c = 0; c < k.length; c++) h = Math.imul(h ^ k.charCodeAt(c), 16777619);
+        sum = (sum + (h >>> 0)) % 4294967296; xor ^= h;
       });
-      if (peers) {
-        members.forEach(function (n, i) {
-          (peers.get(n.public_key) || []).forEach(function (pk) {
-            var j = idx.get(pk);
-            if (j == null || j <= i) return;
-            pairs.push([i, j]);
-            h = 2166136261; mixStr(n.public_key); mix(124); mixStr(pk);
-            fold();
-          });
-        });
-      }
-      var half = tubeHalfM();
-      var key = items.length + '|' + pairs.length + '|' + sum + '|' + (xor >>> 0) + '|' + Math.round(half);
+      var key = shapes.length + '|' + sum + '|' + (xor >>> 0);
       used.add(key);
       var e = cache.get(key);
       if (e) return e;
       computed++;
-      var polys = G.linkShapes(items, pairs, half);
-      e = {
-        polys: polys,
-        // One polygon per shape, filled non-zero: overlaps neither darken
-        // nor cancel.
-        multi: polys.map(function (r) { return [r]; }),
-        lines: G.outline(polys),
-        boxes: polys.map(function (r) { return G.ringsBounds([r]); }),
-        bounds: G.ringsBounds(polys),
-      };
+      var rings = G.wrapShapes(shapes, G.wrapGapM, 0);
+      e = { rings: rings, boxes: rings.map(function (r) { return G.ringsBounds([r]); }), bounds: G.ringsBounds(rings) };
       cache.set(key, e);
       return e;
     }
 
-    // draw adds a scope's fill and its outline, and returns both layers.
-    // Hover and pulse light them together.
+    // draw adds a polygon per linked group of the scope's members, and
+    // returns them all: hover and pulse light them together.
     function draw(scope, members, text) {
-      var e = area(members);
-      if (!e.polys.length) return [];
-      var n = linkedGroups(members, peers).length;
-      groups.set(scope, n);
-      if (n > 1) text += ' · ' + n + ' separate groups';
+      var parts = linkedGroups(members, peers);
+      groups.set(scope, parts.length);
+      if (parts.length > 1) text += ' · ' + parts.length + ' separate groups';
       var cls = 'mc-scope-area mc-reach-c' + colourOf(scope);
-      var fill = L.polygon(e.multi, { pane: PANE, renderer: renderer, interactive: false,
-        stroke: false, fillRule: 'nonzero', className: cls + ' mc-scope-fill' });
-      var line = L.polyline(e.lines, { pane: PANE, renderer: renderer, interactive: false,
-        fill: false, className: cls + ' mc-scope-line' });
-      var layers = [fill, line];
-      layers.forEach(function (l) {
-        layer.addLayer(l);
-        var el = l.getElement && l.getElement();
+      var layers = [];
+      var hit = { scope: scope, layers: layers, parts: [], text: text };
+      parts.forEach(function (g) {
+        var e = area(g);
+        if (!e.rings.length) return;
+        var poly = L.polygon(e.rings, { pane: PANE, renderer: renderer, interactive: false, className: cls });
+        layer.addLayer(poly);
+        var el = poly.getElement && poly.getElement();
         if (el && el.setAttribute) el.setAttribute('data-scope', scope);
+        layers.push(poly);
+        hit.parts.push(e);
       });
-      hits.push({ scope: scope, layers: layers, rings: e.polys, boxes: e.boxes, bounds: e.bounds, text: text });
+      if (layers.length) hits.push(hit);
       return layers;
     }
 
@@ -606,7 +575,7 @@
         links = Array.isArray(edges) ? edges : [];
         peers = null;
         render();
-      }, function () { /* octagons alone; the next reload retries */ });
+      }, function () { /* every member its own group; the next reload retries */ });
     }
 
     // ── hover and click ──
@@ -614,9 +583,12 @@
       var lat = ll.lat, lon = ll.lng;
       var found = [];
       for (var i = 0; i < hits.length; i++) {
-        var h = hits[i], b = h.bounds;
-        if (lat < b[0] || lat > b[2] || lon < b[1] || lon > b[3]) continue;
-        if (G.inAny(h.rings, lat, lon, h.boxes)) found.push(h);
+        var h = hits[i];
+        for (var k = 0; k < h.parts.length; k++) {
+          var e = h.parts[k], b = e.bounds;
+          if (lat < b[0] || lat > b[2] || lon < b[1] || lon > b[3]) continue;
+          if (G.inRings(e.rings, lat, lon, e.boxes)) { found.push(h); break; }
+        }
       }
       return found;
     }
@@ -745,8 +717,8 @@
   // areaNote says what an area is, with the radius it is drawn with.
   function areaNote(radiusM) {
     var km = Math.round((radiusM || DEFAULT_RADIUS_M) / 100) / 10;
-    return 'Schematic, not measured coverage: each area is an octagon ' + km + ' km round every repeater of the scope ' +
-      '(or the radius its operator set), with a thin band joining two that hear each other.';
+    return 'Schematic, not measured coverage: each area wraps a circle of ' + km + ' km round every repeater of the scope ' +
+      '(or the radius its operator set), filling gaps under 15 km between repeaters that are linked.';
   }
 
   function listHtml(items, opts, info) {

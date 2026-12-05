@@ -144,7 +144,6 @@ Optional `mapDefaults.contours` settings size the [region contours](map.md#regio
   "zoom": 9,
   "contours": {
     "radiusKm": 5,
-    "tubeWidthKm": 1,
     "radii": {
       "a1b2c3d4": 2,
       "e5f60718": 12
@@ -155,15 +154,14 @@ Optional `mapDefaults.contours` settings size the [region contours](map.md#regio
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `mapDefaults.contours.radiusKm` | 4 | The radius of the octagon drawn round every repeater of a scope (0.5–30). |
-| `mapDefaults.contours.tubeWidthKm` | a third of the radius | The width of the band drawn between two repeaters that hear each other (0.2–10). It is never wider than the smaller octagon it joins. |
+| `mapDefaults.contours.radiusKm` | 4 | The radius of the circle drawn round every repeater of a scope (0.5–30). |
 | `mapDefaults.contours.radii` | — | Your own radius, in km (0.5–30), for repeaters whose reach you know, keyed by public key or a unique hex prefix of at least 8 characters. The longest matching prefix wins. |
 
-The settings of the earlier reach model (`mapDefaults.antennaHeights`, `mapDefaults.terrainTiles`, and the `budgetPercentile`, `defaultBudgetDb`, `maxReachKm`, `reachRule`, `marginKm` and `receiverHeightM` fields of `contours`) are no longer used. A config that still has them loads as before.
+The settings of the earlier reach model (`mapDefaults.antennaHeights`, `mapDefaults.terrainTiles`, and the `budgetPercentile`, `defaultBudgetDb`, `maxReachKm`, `reachRule`, `marginKm` and `receiverHeightM` fields of `contours`), and the band width of the octagon version (`tubeWidthKm`), are no longer used. A config that still has them loads as before.
 
 A value out of range is ignored, and that setting keeps its default.
 
-**If the areas look too big or too small.** The octagons are a schematic size, not measured coverage. Lower `radiusKm` to draw every area tighter, or give the repeaters you know about their own radius in `radii`: a small one for a site in a valley, a large one for a hilltop. `tubeWidthKm` only changes the bands between linked repeaters, not how far an area reaches.
+**If the areas look too big or too small.** The circles are a schematic size, not measured coverage. Lower `radiusKm` to draw every area tighter, or give the repeaters you know about their own radius in `radii`: a small one for a site in a valley, a large one for a hilltop. A smaller radius also leaves wider gaps between repeaters, so fewer of them are wrapped together.
 
 ## Region names
 

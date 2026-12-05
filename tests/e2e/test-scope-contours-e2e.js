@@ -2,19 +2,19 @@
  * E2E: region contours (scope-contours.js) on the map and live
  * pages.
  *
- * Each region scope gets a schematic area: an octagon of a fixed radius
- * round every node seen carrying its traffic (transported_scopes) or
- * configured for it (default_scope, configured_scope, declared_regions), and
- * a thin band between two of them that hear each other (the neighbor
- * graph). Nothing is drawn between members with no known link.
+ * Each region scope gets a schematic area: a circle of a fixed radius round
+ * every node seen carrying its traffic (transported_scopes) or configured
+ * for it (default_scope, configured_scope, declared_regions), shrink-wrapped
+ * per linked group (members joined by links in the neighbor graph): gaps
+ * under 15 km between them are filled. Nothing is drawn between members
+ * with no known link.
  * Clicking inside an area lists each scope's repeaters. The "Region contours" toggle draws them,
  * ?contours=1 deep-links them, the Region Scope picker narrows them to one
  * scope, a per-scope list shows and hides them (?contoursHide=), hovering
  * names every scope under the cursor on both pages (the live map draws
  * canvases above the areas), and the areas never take pointer events.
  * On the live page a scope's area flashes when one of its packets arrives.
- * mapDefaults.contours sets the radius, the band width and a repeater's own
- * radius.
+ * mapDefaults.contours sets the radius and a repeater's own radius.
  *
  * Backend-independent: every /api/* call is mocked via page.route, and the
  * live packet is delivered to the page's own WebSocket listeners.
@@ -47,8 +47,8 @@ const NODES = [
   { public_key: pk('a4'), name: 'Daly South', role: 'repeater', lat: 37.74, lon: -122.30, last_seen: now, hash_size: 1, declared_regions: ['south-bay'], transported_scopes: ['#bay'] },
   { public_key: pk('a5'), name: 'SF Default', role: 'repeater', lat: 37.76, lon: -122.44, last_seen: now, hash_size: 1, default_scope: '#sf', transported_scopes: ['#sf'] },
 ];
-// Two known links. SF Two ↔ Oakland, about 11.6 km: their 4 km octagons do
-// not meet, so #bay gets a band between them. SF One ↔ SF Default, about
+// Two known links. SF Two ↔ Oakland, about 11.6 km: their 4 km circles do
+// not meet, so #bay's wrap fills the gap between them. SF One ↔ SF Default, about
 // 2.1 km. Nothing links SF Two to either, so #sf is two groups,
 // [SF One, SF Default] and [SF Two].
 const EDGES = [
@@ -82,7 +82,7 @@ const EDGES = [
     return json({});
   });
 
-  // One entry per scope drawn: each is two paths, a fill and an outline.
+  // One entry per scope drawn: a path per linked group.
   const areas = () => page.$$eval('path.mc-scope-area', (els) => {
     const seen = new Map();
     els.forEach((el) => { const s = el.getAttribute('data-scope'); if (!seen.has(s)) seen.set(s, el.getAttribute('class')); });
@@ -99,23 +99,26 @@ const EDGES = [
     const sw = box && box.nextElementSibling;
     return sw ? (sw.className.match(/mc-reach-c\d/) || [''])[0] : 'no swatch for ' + s;
   }, scope);
-  const fillOf = (scope) => 'path.mc-scope-fill[data-scope="' + scope + '"]';
-  const lineOf = (scope) => 'path.mc-scope-line[data-scope="' + scope + '"]';
+  // A scope's paths: one per linked group of its members.
+  const pathsOf = (scope) => 'path.mc-scope-area[data-scope="' + scope + '"]';
   // A screen point well inside every listed scope's area: it and the
-  // points 4 px around it pass the SVG fill path's own
-  // fill test, since Leaflet simplifies the drawn path by about a pixel and
+  // points 4 px around it pass the fill test of one of the scope's SVG
+  // paths, since Leaflet simplifies the drawn path by about a pixel and
   // the edge is where drawing and hit test may differ. The outlines take no
   // pointer events, so elementsFromPoint cannot do this. Never on a node
   // marker, whose clicks are the node's.
   const pointInside = (scopes) => page.evaluate((list) => {
-    const paths = list.map((s) => document.querySelector('path.mc-scope-fill[data-scope="' + s + '"]'));
-    if (paths.some((p) => !p)) return null;
+    const groups = list.map((s) => Array.from(document.querySelectorAll('path.mc-scope-area[data-scope="' + s + '"]')));
+    if (groups.some((g) => !g.length)) return null;
     const inFill = (p, x, y) => p.isPointInFill(new DOMPoint(x, y).matrixTransform(p.getScreenCTM().inverse()));
-    const r = paths[0].getBoundingClientRect();
-    for (let y = r.top + 1; y < r.bottom; y += 3) {
-      for (let x = r.left + 1; x < r.right; x += 3) {
+    const inScope = (g, x, y) => g.some((p) => inFill(p, x, y));
+    // Scan the first scope's paths' box: the point is in one of them.
+    const rs = groups[0].map((p) => p.getBoundingClientRect());
+    const box = { left: Math.min(...rs.map((r) => r.left)), top: Math.min(...rs.map((r) => r.top)), right: Math.max(...rs.map((r) => r.right)), bottom: Math.max(...rs.map((r) => r.bottom)) };
+    for (let y = box.top + 1; y < box.bottom; y += 3) {
+      for (let x = box.left + 1; x < box.right; x += 3) {
         const around = [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4]];
-        if (!paths.every((p) => around.every(([dx, dy]) => inFill(p, x + dx, y + dy)))) continue;
+        if (!groups.every((g) => around.every(([dx, dy]) => inScope(g, x + dx, y + dy)))) continue;
         const top = document.elementFromPoint(x, y);
         if (top && top.closest('.leaflet-marker-icon')) continue;
         return { x, y };
@@ -142,66 +145,70 @@ const EDGES = [
     assert(graphCalls === 0, 'neighbor graph fetched while off: ' + graphCalls);
   });
 
-  // Whether a point is inside a scope's drawn area, by the SVG fill path's
-  // own fill test at the point's screen position.
+  // Whether a point is inside a scope's drawn area, by the fill test of its
+  // SVG paths (one per linked group) at the point's screen position.
   const insideAt = (scope, lat, lon, p = page) => p.evaluate(({ sel, lat, lon }) => {
-    const el = document.querySelector(sel); if (!el) return null;
+    const els = Array.from(document.querySelectorAll(sel)); if (!els.length) return null;
     const m = window.__mc_map, pt = m.latLngToContainerPoint([lat, lon]);
     const box = m.getContainer().getBoundingClientRect();
-    return el.isPointInFill(new DOMPoint(box.left + pt.x, box.top + pt.y).matrixTransform(el.getScreenCTM().inverse()));
-  }, { sel: fillOf(scope), lat, lon });
+    return els.some((el) => el.isPointInFill(new DOMPoint(box.left + pt.x, box.top + pt.y).matrixTransform(el.getScreenCTM().inverse())));
+  }, { sel: pathsOf(scope), lat, lon });
   // Links arrive after the first draw: wait until a point is inside (or outside).
   const waitInside = (scope, lat, lon, want = true, p = page) => p.waitForFunction(({ sel, lat, lon, want }) => {
-    const el = document.querySelector(sel); if (!el) return false;
+    const els = Array.from(document.querySelectorAll(sel)); if (!els.length) return false;
     const m = window.__mc_map, pt = m.latLngToContainerPoint([lat, lon]);
     const box = m.getContainer().getBoundingClientRect();
-    return el.isPointInFill(new DOMPoint(box.left + pt.x, box.top + pt.y).matrixTransform(el.getScreenCTM().inverse())) === want;
-  }, { sel: fillOf(scope), lat, lon, want }, { timeout: 10000 });
+    return els.some((el) => el.isPointInFill(new DOMPoint(box.left + pt.x, box.top + pt.y).matrixTransform(el.getScreenCTM().inverse()))) === want;
+  }, { sel: pathsOf(scope), lat, lon, want }, { timeout: 10000 });
   // 1 km east/west and north/south at this latitude, in degrees.
   const KM_LON = 1 / (111.32 * Math.cos(37.79 * Math.PI / 180));
   const KM_LAT = 1 / 111.32;
 
-  await step('the toggle draws one area per scope, a fill and an outline, a configured-only one too', async () => {
+  await step('the toggle draws a filled, outlined path per linked group, a configured-only scope too', async () => {
     await page.click('#mcScopeContours');
     await page.waitForSelector('path.mc-scope-area');
     const cls = await areas();
     assert(cls.length === 3, 'areas: ' + cls.join(' | '));
     assert(cls.every((c) => !/observed|configured/.test(c)), 'a kind of area: ' + cls.join(' | '));
+    // #sf: [SF One, SF Default] and [SF Two], unlinked. #bay: SF Two and
+    // Oakland, linked. #south-bay: Daly South.
     const per = await pathsPerScope();
-    assert(per.sf === 2 && per.bay === 2 && per['south-bay'] === 2, 'paths per scope: ' + JSON.stringify(per));
-    const style = await page.evaluate(({ fill, line }) => {
-      const f = getComputedStyle(document.querySelector(fill)), l = getComputedStyle(document.querySelector(line));
-      return { fillStroke: f.stroke, fillRule: f.fillRule, fillFill: f.fill, lineFill: l.fill, lineStroke: l.stroke, dash: l.strokeDasharray };
-    }, { fill: fillOf('south-bay'), line: lineOf('south-bay') });
-    assert(style.fillStroke === 'none', 'the fill is stroked, so overlapping shapes show their edges: ' + JSON.stringify(style));
-    assert(style.fillRule === 'nonzero', 'overlapping shapes would cancel: ' + JSON.stringify(style));
-    assert(style.lineFill === 'none', 'the outline is filled: ' + JSON.stringify(style));
+    assert(per.sf === 2 && per.bay === 1 && per['south-bay'] === 1, 'paths per scope: ' + JSON.stringify(per));
+    const style = await page.evaluate((sel) => {
+      const f = getComputedStyle(document.querySelector(sel));
+      return { stroke: f.stroke, fill: f.fill, fillOpacity: f.fillOpacity, dash: f.strokeDasharray };
+    }, pathsOf('south-bay'));
     assert(style.dash === 'none', 'configured-only #south-bay drawn dashed: ' + style.dash);
-    assert(style.lineStroke !== 'none' && style.lineStroke !== 'rgb(51, 136, 255)' && style.fillFill === style.lineStroke, 'not coloured by its CSS variable: ' + JSON.stringify(style));
+    assert(style.stroke !== 'none' && style.stroke !== 'rgb(51, 136, 255)' && style.fill === style.stroke, 'not filled and outlined in its CSS variable: ' + JSON.stringify(style));
+    assert(Number(style.fillOpacity) < 0.5, 'fill too opaque: ' + style.fillOpacity);
   });
 
-  await step('a repeater is a round-cornered octagon 4 km round it, and the list says the areas are schematic', async () => {
+  await step('a repeater is a circle 4 km round it, and the list says the areas are schematic', async () => {
     // Daly South (37.74, -122.30) is #south-bay's only member.
-    assert(await insideAt('south-bay', 37.74, -122.30 + 3 * KM_LON), '3 km east of Daly South is outside');
-    assert(await insideAt('south-bay', 37.74 + 3 * KM_LAT, -122.30), '3 km north of Daly South is outside');
-    assert(!(await insideAt('south-bay', 37.74, -122.30 + 4.5 * KM_LON)), '4.5 km east of Daly South is inside');
-    assert(!(await insideAt('south-bay', 37.74 - 4.5 * KM_LAT, -122.30)), '4.5 km south of Daly South is inside');
-    const d = await page.$eval(lineOf('south-bay'), (el) => el.getAttribute('d'));
-    // Rounded corners: more than the eight points of a plain octagon.
-    assert((d.match(/L/g) || []).length >= 16 && (d.match(/M/g) || []).length === 1, 'not one round-cornered outline: ' + d);
+    const D = 3.7 / Math.SQRT2;
+    for (const [e, n, what] of [[3.7, 0, 'east'], [0, 3.7, 'north'], [D, D, 'north-east'], [-D, -D, 'south-west']]) {
+      assert(await insideAt('south-bay', 37.74 + n * KM_LAT, -122.30 + e * KM_LON), '3.7 km ' + what + ' of Daly South is outside');
+    }
+    const F = 4.4 / Math.SQRT2;
+    for (const [e, n, what] of [[4.4, 0, 'east'], [0, -4.4, 'south'], [F, F, 'north-east']]) {
+      assert(!(await insideAt('south-bay', 37.74 + n * KM_LAT, -122.30 + e * KM_LON)), '4.4 km ' + what + ' of Daly South is inside');
+    }
+    const d = await page.$eval(pathsOf('south-bay'), (el) => el.getAttribute('d'));
+    assert((d.match(/L/g) || []).length >= 24 && (d.match(/M/g) || []).length === 1, 'not one round outline: ' + d);
     const hint = await page.$eval('#mcScopeList .mc-scope-hint', (el) => el.textContent);
-    assert(/Schematic, not measured coverage/.test(hint) && /octagon 4 km round every repeater/.test(hint), 'hint: ' + hint);
-    assert(!/[Tt]errain|Convex|Detailed/.test(hint), 'the old model is described: ' + hint);
+    assert(/Schematic, not measured coverage/.test(hint) && /circle of 4 km round every repeater/.test(hint), 'hint: ' + hint);
+    assert(!/[Tt]errain|Convex|Detailed|octagon|band/.test(hint), 'an old model is described: ' + hint);
   });
 
-  await step('a thin band joins two members that hear each other; the neighbor graph is fetched once', async () => {
+  await step('two members that hear each other are wrapped into one area; the neighbor graph is fetched once', async () => {
     // SF Two and Oakland are linked, 11.6 km apart: midway between them is
-    // inside #bay, which two 4 km octagons alone would not reach.
+    // inside #bay, which two 4 km circles alone would not reach.
     await waitInside('bay', 37.795, -122.335);
     assert(graphCalls === 1, 'neighbor graph calls: ' + graphCalls);
-    // A band, not an area: 2 km either side of it is empty.
-    assert(!(await insideAt('bay', 37.795 + 2 * KM_LAT, -122.335)), '2 km north of the band is inside #bay');
-    assert(!(await insideAt('bay', 37.795 - 2 * KM_LAT, -122.335)), '2 km south of the band is inside #bay');
+    // Joined at the circles' full width, not by a thin band.
+    assert(await insideAt('bay', 37.795 + 3 * KM_LAT, -122.335), '3 km north of the line is outside #bay');
+    assert(await insideAt('bay', 37.795 - 3 * KM_LAT, -122.335), '3 km south of the line is outside #bay');
+    assert(!(await insideAt('bay', 37.795 + 6 * KM_LAT, -122.335)), '6 km north of the line is inside #bay');
     // #sf has no link from SF Two to Oakland's side: nothing of it out there.
     assert(!(await insideAt('sf', 37.795, -122.335)), '#sf drawn along a link that is not between its members');
   });
@@ -229,8 +236,8 @@ const EDGES = [
     const text = await page.$eval('.leaflet-tooltip.mc-scope-tip', (el) => el.textContent);
     assert(/#sf · 3 nodes · 2 separate groups/.test(text) && /#bay · 2 nodes/.test(text), 'tooltip: ' + text);
     assert(text.split('#sf').length === 2, 'a split scope named twice: ' + text);
-    // The fill and the outline of each.
-    assert((await page.$$('path.mc-scope-area.is-hovered')).length === 4, 'hovered areas not highlighted');
+    // Both of #sf's groups and #bay's one.
+    assert((await page.$$('path.mc-scope-area.is-hovered')).length === 3, 'hovered areas not highlighted');
     await page.mouse.move(5, 450);
     await page.waitForFunction(() => !document.querySelector('.leaflet-tooltip.mc-scope-tip'), null, { timeout: 3000 });
   });
@@ -375,7 +382,7 @@ const EDGES = [
     });
     await page.waitForSelector('path.mc-scope-area.is-pulsing', { timeout: 3000 });
     const pulsing = await page.$$eval('path.mc-scope-area.is-pulsing', (els) => els.map((el) => el.getAttribute('class')));
-    // #sf's fill and outline, and nothing else.
+    // #sf's two groups, and nothing else.
     assert(pulsing.length === 2 && pulsing.every((c) => c.includes(sfClass)), 'pulsing: ' + pulsing.join(' | '));
     await page.waitForFunction(() => !document.querySelector('path.is-pulsing'), null, { timeout: 4000 });
   });
@@ -391,7 +398,7 @@ const EDGES = [
   // Oakland and clear of the map's control panel.
   const BAY_EDGE = { public_key: pk('a6'), name: 'Bay Edge', role: 'repeater', lat: 37.62, lon: -122.25, last_seen: now, hash_size: 1, default_scope: '#bay' };
   // 2 km south of Bay Edge; a point on the line to Oakland, 4.1 km north of
-  // Bay Edge, just past its octagon; 5 km east of Oakland.
+  // Bay Edge, just past its circle; 5 km east of Oakland.
   const SOUTH = [37.62 - 2 * KM_LAT, -122.25], GAP = [37.657, -122.255], OAK_EAST = [37.80, -122.27 + 5 * KM_LON];
   const bayEdgePage = async (edges, contours) => {
     const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -407,8 +414,8 @@ const EDGES = [
       return json({});
     });
     await p3.goto(BASE + '/#/map?contours=1', { waitUntil: 'load' });
-    await p3.waitForSelector(fillOf('bay'));
-    // The links have arrived once the SF Two - Oakland band is drawn.
+    await p3.waitForSelector(pathsOf('bay'));
+    // The links have arrived once SF Two and Oakland are wrapped together.
     await waitInside('bay', 37.795, -122.335, true, p3);
     const screen = (ll) => p3.evaluate(([lat, lon]) => {
       const m = window.__mc_map, box = m.getContainer().getBoundingClientRect(), c = m.latLngToContainerPoint([lat, lon]);
@@ -419,7 +426,7 @@ const EDGES = [
     return { ctx3, p3, screen, inside };
   };
 
-  await step('a configured repeater with no link to the rest of its scope gets its octagon; the gap is not drawn', async () => {
+  await step('a configured repeater with no link to the rest of its scope gets its circle; the gap is not drawn', async () => {
     const { ctx3, p3, screen, inside } = await bayEdgePage(EDGES);
     assert(await inside(SOUTH), 'Bay Edge has no area round it');
     assert(!(await inside(GAP)), 'the unlinked gap is drawn');
@@ -432,12 +439,12 @@ const EDGES = [
     await ctx3.close();
   });
 
-  await step('linked to Oakland, a band crosses the gap and #bay is one group', async () => {
+  await step('linked to Oakland, 20 km off, the gap is wrapped and #bay is one group', async () => {
     const link = { source: pk('a3'), target: pk('a6'), weight: 6, score: 0.6, bidirectional: false, heard_by_source: 0, heard_by_target: 3, avg_snr: 2, ambiguous: false };
     const { ctx3, p3, screen, inside } = await bayEdgePage(EDGES.concat([link]));
     assert(await inside(SOUTH), 'Bay Edge has no area round it');
-    assert(await inside(GAP), 'no band across the linked gap');
-    assert(!(await inside([GAP[0], GAP[1] - 2 * KM_LON])), 'the band is as wide as an area: 2 km off the line is inside');
+    assert(await inside(GAP), 'the linked gap is not filled');
+    assert(await inside([GAP[0], GAP[1] - 2 * KM_LON]), 'joined by a thin band: 2 km off the line is outside');
     const pt = await screen(SOUTH);
     await p3.mouse.move(pt.x, pt.y);
     await p3.waitForSelector('.leaflet-tooltip.mc-scope-tip', { timeout: 3000 });
@@ -450,10 +457,10 @@ const EDGES = [
     // 1.5 km for everyone, 6 km for Oakland (by a prefix of its key).
     const { ctx3, p3, inside } = await bayEdgePage(EDGES, { radiusKm: 1.5, radii: { [pk('a3').slice(0, 12)]: 6 } });
     const hint = await p3.$eval('#mcScopeList .mc-scope-hint', (el) => el.textContent);
-    assert(/octagon 1\.5 km round every repeater/.test(hint), 'hint: ' + hint);
-    assert(!(await inside(SOUTH)), '2 km south of Bay Edge is inside a 1.5 km octagon');
+    assert(/circle of 1\.5 km round every repeater/.test(hint), 'hint: ' + hint);
+    assert(!(await inside(SOUTH)), '2 km south of Bay Edge is inside a 1.5 km circle');
     assert(await inside([37.62 - 1 * KM_LAT, -122.25]), '1 km south of Bay Edge is outside');
-    assert(await inside(OAK_EAST), '5 km east of Oakland is outside its own 6 km octagon');
+    assert(await inside(OAK_EAST), '5 km east of Oakland is outside its own 6 km circle');
     await ctx3.close();
   });
 
