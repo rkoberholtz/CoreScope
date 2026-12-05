@@ -1,9 +1,17 @@
 name: Nightly fork image
 
-# Fork-only. Each night: merge upstream/master and the feature branches into
-# deploy, run upstream's own test jobs (read from deploy.yml by
+# Fork-only. Once a day, on a push to deploy, or by hand: merge upstream/master
+# and the feature branches into deploy, run upstream's own test jobs (read from deploy.yml by
 # .github/fork/run-upstream-job.py) on the result, build the amd64 image, and
 # only when everything passed move deploy forward and publish :<sha> + :latest.
+#
+# The merge job is the check: when the merge brings in nothing new and the
+# image for deploy's commit already exists, it stops there (under a minute) and
+# nothing is tested or built. Upstream cannot notify the fork, and a push to a
+# feature branch cannot start this workflow (it is not on those branches), so
+# the daily run picks those up; a push to deploy (its own CI files, the README)
+# builds at once. This workflow's own push to deploy starts one more run, which
+# the concurrency group holds until the image is out, so it finds nothing new.
 #
 # Nothing is pushed to deploy or the registry on a merge conflict or a failed
 # test; :latest stays on the last good image. GitHub emails a failed scheduled
@@ -16,6 +24,8 @@ name: Nightly fork image
 on:
   schedule:
     - cron: '0 8 * * *' # 08:00 UTC: 04:00 EDT / 03:00 EST, ahead of the 06:05 stack update
+  push:
+    branches: [deploy]
   workflow_dispatch:
     inputs:
       force:
