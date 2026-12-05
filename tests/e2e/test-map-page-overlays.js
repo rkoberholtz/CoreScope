@@ -10,7 +10,8 @@
  *   - destroy does not call onChange (the page tearing its map down)
  *   - bad entries are skipped; maps without a picker list none
  *
- * Runs via: node tests/unit/test-map-page-overlays.js
+ * Runs via: node tests/e2e/test-map-page-overlays.js (needs jsdom: not in test-all.sh,
+ * whose job has no npm install; listed under domIntegration)
  */
 'use strict';
 const path = require('path');
