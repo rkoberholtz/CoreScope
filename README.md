@@ -44,8 +44,12 @@ What the fork adds:
   gurton-thego, inside channel messages. A message that is one whole tune
   becomes a small player (Play/Stop, Loop, length, tempo, voices) in Channels
   and the Packets detail pane, with the text kept underneath; nothing plays
-  until you click. The sound is meshseq's own reference player, vendored
-  unchanged and loaded only when a tune is on screen. See
+  until you click; the player loads only when a tune is on screen. Uses code
+  from meshseq: its reference decoder and synth
+  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/site/sq1-player.js)
+  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/test-vectors.json),
+  copied unchanged from commit `d87f75d7` (MIT licence, kept with the copy in
+  `public/vendor/meshseq-d87f75d7/`). See
   [Tunes (meshseq)](docs/user-guide/channels.md#tunes-meshseq).
 - **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
   (branch: `feat/mcoimg`): upstream pull request
