@@ -372,6 +372,7 @@ jobs:
           fi
           notes="$RUNNER_TEMP/release/notes.md"
           {
+            echo
             echo "### Image"
             echo
             echo "- \`$IMAGE:$SHORT\`, also published as \`:$VERSION_TAG\` and \`:latest\`"
