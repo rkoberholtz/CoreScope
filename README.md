@@ -30,7 +30,7 @@ What the fork adds:
   each other. It is schematic, not measured coverage. Hover an area to name its
   scopes, click it to list the repeaters, and tick scopes in the legend to show
   or hide them. `mapDefaults.contours` sets the radius, for every repeater or
-  one at a time. The branch also records which end of a neighbour link heard
+  one at a time, and the customizer's Theme tab the eight area colours. The branch also records which end of a neighbour link heard
   the other, and names both ends in the My repeaters link arrow. See
   [Region contours](docs/user-guide/map.md#region-contours) and
   [its settings](docs/user-guide/configuration.md#region-contours).
