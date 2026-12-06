@@ -361,7 +361,7 @@ const EDGES = [
     await toggleContours();
     await page.waitForFunction(() => !document.querySelector('path.mc-scope-area'));
     assert(await page.$eval('#mcScopeList', (el) => el.hidden), 'list still shown');
-    assert(!/[?&]contours=/.test(await page.evaluate(() => location.hash)), 'contours param left in the URL');
+    assert(/[?&]contours=0\b/.test(await page.evaluate(() => location.hash)), 'off not in the URL: ' + (await page.evaluate(() => location.hash)));
   });
 
   await step('live: ?contours=1 draws the outlines on the canvas map, with the list in the legend', async () => {

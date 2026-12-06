@@ -55,6 +55,9 @@
     sectionBg: '--section-bg',
     cardBg: '--card-bg', contentBg: '--content-bg', detailBg: '--detail-bg',
     inputBg: '--input-bg', rowStripe: '--row-stripe', rowHover: '--row-hover', selectedBg: '--selected-bg',
+    // The region contours' palette (scope-contours.js, style.css).
+    regionScope1: '--mc-reach-1', regionScope2: '--mc-reach-2', regionScope3: '--mc-reach-3', regionScope4: '--mc-reach-4',
+    regionScope5: '--mc-reach-5', regionScope6: '--mc-reach-6', regionScope7: '--mc-reach-7', regionScope8: '--mc-reach-8',
     font: '--font', mono: '--mono'
   };
 
@@ -306,6 +309,8 @@
     surface1: 'Cards', surface2: 'Panels', surface3: 'Tertiary Surface', sectionBg: 'Section Header', cardBg: 'Card Fill', contentBg: 'Content Area',
     detailBg: 'Detail Panels', inputBg: 'Inputs', rowStripe: 'Table Stripe',
     rowHover: 'Row Hover', selectedBg: 'Selected',
+    regionScope1: 'Region 1', regionScope2: 'Region 2', regionScope3: 'Region 3', regionScope4: 'Region 4',
+    regionScope5: 'Region 5', regionScope6: 'Region 6', regionScope7: 'Region 7', regionScope8: 'Region 8',
     font: 'Body Font', mono: 'Mono Font'
   };
 
@@ -323,6 +328,7 @@
     cardBg: 'Detail panels, modals', contentBg: 'Content area behind cards',
     detailBg: 'Modal, packet detail, side panels', inputBg: 'Text inputs, dropdowns',
     rowStripe: 'Alternating table rows', rowHover: 'Table row hover', selectedBg: 'Selected/active rows',
+    regionScope1: 'Region contours: the scopes take these in name order, and repeat after 8',
     font: 'System font stack for body text', mono: 'Monospace font for hex, code, hashes'
   };
 
@@ -386,6 +392,13 @@
   var BASIC_KEYS = ['accent', 'navBg', 'navText', 'background', 'text', 'statusGreen', 'statusYellow', 'statusRed'];
   var ADVANCED_KEYS = ['accentHover', 'navBg2', 'navTextMuted', 'navActiveBg', 'textMuted', 'border', 'surface1', 'surface2', 'cardBg', 'contentBg', 'detailBg', 'inputBg', 'rowStripe', 'rowHover', 'selectedBg'];
   var FONT_KEYS = ['font', 'mono'];
+  var REGION_SCOPE_KEYS = ['regionScope1', 'regionScope2', 'regionScope3', 'regionScope4', 'regionScope5', 'regionScope6', 'regionScope7', 'regionScope8'];
+
+  // The stylesheet's value of a theme key's CSS variable, for keys the server
+  // sends no default for (the region contours' palette).
+  function _sheetValue(key) {
+    try { return getComputedStyle(document.documentElement).getPropertyValue(THEME_CSS_MAP[key]).trim(); } catch (_) { return ''; }
+  }
 
   // ── Validation helpers ──
 
@@ -648,6 +661,12 @@
       if (themeSection[key]) {
         root.setProperty(THEME_CSS_MAP[key], themeSection[key]);
       }
+    }
+    // The server sends no default for the region contours' palette, so
+    // nothing above overwrites a colour whose override is gone: drop it, and
+    // the stylesheet's applies again.
+    for (var r = 0; r < REGION_SCOPE_KEYS.length; r++) {
+      if (!themeSection[REGION_SCOPE_KEYS[r]]) root.removeProperty(THEME_CSS_MAP[REGION_SCOPE_KEYS[r]]);
     }
 
     // Logo brand colors mirror --accent / --accent-hover ONLY when an
@@ -1329,6 +1348,11 @@
     for (var i = 0; i < BASIC_KEYS.length; i++) basicRows += _renderColorRow(BASIC_KEYS[i], section, current[BASIC_KEYS[i]], serverCurrent[BASIC_KEYS[i]]);
     var advancedRows = '';
     for (var j = 0; j < ADVANCED_KEYS.length; j++) advancedRows += _renderColorRow(ADVANCED_KEYS[j], section, current[ADVANCED_KEYS[j]], serverCurrent[ADVANCED_KEYS[j]]);
+    var regionRows = '';
+    for (var r = 0; r < REGION_SCOPE_KEYS.length; r++) {
+      var rkey = REGION_SCOPE_KEYS[r];
+      regionRows += _renderColorRow(rkey, section, current[rkey] || _sheetValue(rkey), serverCurrent[rkey]);
+    }
     var fontRows = '';
     for (var f = 0; f < FONT_KEYS.length; f++) fontRows += _renderColorRow(FONT_KEYS[f], section, current[FONT_KEYS[f]], serverCurrent[FONT_KEYS[f]]);
 
@@ -1338,6 +1362,7 @@
       '<p style="font-size:11px;color:var(--text-muted);margin:0 0 10px">Toggle ' + renderConfigGlyph('ph:sun') + '/' + renderConfigGlyph('ph:moon') + ' in nav to edit the other mode.</p>' +
       basicRows +
       '<details class="cust-advanced"><summary style="font-size:12px;font-weight:600;cursor:pointer;color:var(--text-muted);margin:12px 0 8px">Advanced (' + ADVANCED_KEYS.length + ' options)</summary>' + advancedRows + '</details>' +
+      '<details class="cust-region-scopes"><summary style="font-size:12px;font-weight:600;cursor:pointer;color:var(--text-muted);margin:12px 0 8px">Region contours (' + REGION_SCOPE_KEYS.length + ' colours)</summary>' + regionRows + '</details>' +
       '<details class="cust-fonts" style="margin-top:12px"><summary style="font-size:12px;font-weight:600;cursor:pointer;color:var(--text-muted);margin:12px 0 8px">Fonts</summary>' + fontRows + '</details>' +
     '</div>';
   }
@@ -3015,6 +3040,8 @@
     // #1380 — exposed for unit tests; see test-issue-1380-*.
     applyCbSim: _applyCbSim,
     resetCbPreset: _resetCbPreset,
-    THEME_CSS_MAP: THEME_CSS_MAP
+    THEME_CSS_MAP: THEME_CSS_MAP,
+    // Exposed for tests — see test-scope-contours-theme.js.
+    renderTheme: _renderTheme
   };
 })();
