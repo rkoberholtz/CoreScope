@@ -244,6 +244,7 @@ node tests/unit/test-rx-coverage-viewport.js
 node tests/unit/test-rx-coverage-app-qr.js
 node tests/unit/test-scope-audit-styles-linked.js
 node tests/unit/test-scope-contours.js
+node tests/unit/test-scope-contours-theme.js
 node tests/unit/test-scope-geometry.js
 node tests/unit/test-settings-sync.js
 node tests/unit/test-slideover-1056-rowsel-strict.js

@@ -63,6 +63,7 @@ Colors used throughout the UI. All values are hex color codes.
 | `theme.statusGreen` | Healthy status color |
 | `theme.statusYellow` | Degraded status color |
 | `theme.statusRed` | Silent/error status color |
+| `theme.regionScope1` … `theme.regionScope8` | The region contours' colours on the Map and Live pages: the scopes take them in name order, and repeat after eight. Unset, the stylesheet's colour-blind-safe palette applies |
 
 See [Customization](customization.md) for the full list — the theme customizer exposes every color.
 
