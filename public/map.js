@@ -187,12 +187,9 @@
   // repeater that holds a region shows no traffic for it until some passes
   // its way. The hint under the picker says so.
 
-  // normRegion and nodeRegionEvidence are shared with the region contours
-  // (scope-contours.js), so the filter and the outlines agree on which nodes
-  // belong to a region. Looked up at call time. Without that module (a
-  // harness that loads map.js alone) names pass through as given and no node
-  // has evidence for a region, so the page still starts.
-  var NO_EVIDENCE = { declared: false, observed: false };
+  // normRegion and nodeRegionEvidence come from region-evidence.js, shared
+  // with the region contours (scope-contours.js), so the filter and the
+  // outlines agree on which nodes belong to a region. Looked up at call time.
   // Region contours on or off, from its item in the layers menu: stored,
   // written to the hash (?contours=1) and shown.
   function setScopeContours(on) {
@@ -202,8 +199,8 @@
     if (reachOverlay) reachOverlay.setVisible(on);
   }
 
-  function normRegion(s) { return window.ScopeContours ? window.ScopeContours.normRegion(s) : (s == null ? '' : String(s)); }
-  function nodeRegionEvidence(n, region) { return window.ScopeContours ? window.ScopeContours.nodeRegionEvidence(n, region) : NO_EVIDENCE; }
+  function normRegion(s) { return window.RegionEvidence.normRegion(s); }
+  function nodeRegionEvidence(n, region) { return window.RegionEvidence.nodeRegionEvidence(n, region); }
 
   function regionFilterAccepts(n, region) {
     if (!region) return true;

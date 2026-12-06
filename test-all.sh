@@ -243,6 +243,7 @@ node tests/unit/test-rx-coverage-noise.js
 node tests/unit/test-rx-coverage-viewport.js
 node tests/unit/test-rx-coverage-app-qr.js
 node tests/unit/test-scope-audit-styles-linked.js
+node tests/unit/test-region-evidence.js
 node tests/unit/test-scope-contours.js
 node tests/unit/test-scope-contours-theme.js
 node tests/unit/test-scope-geometry.js

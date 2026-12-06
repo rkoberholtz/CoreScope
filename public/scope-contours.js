@@ -60,34 +60,16 @@
   var MIN_RADIUS_M = 500;
   var MAX_RADIUS_M = 30000;
   var DEFAULT_PULSE_MS = 1500;
-  // From scope-geometry.js, loaded first.
+  // From scope-geometry.js and region-evidence.js, loaded first.
   var G = window.ScopeGeometry;
+  var normRegion = window.RegionEvidence.normRegion;
+  var nodeRegionEvidence = window.RegionEvidence.nodeRegionEvidence;
   var PANE = 'mcScopeContoursPane';
   // Under overlayPane (400) and markerPane (600): areas never cover a
   // route line or a node marker.
   var PANE_Z = 350;
   var PALETTE_SIZE = 8;
   var HIDDEN_KEY = 'meshcore-scope-contours-hidden';
-
-  // normRegion mirrors the server's normScope (scope_audit.go): strip one
-  // leading '#', nothing else, so the map, the audit and the live feed spell
-  // a region alike. transported_scopes and scope_name keep the '#';
-  // declared_regions has it stripped by the server.
-  function normRegion(s) {
-    s = s == null ? '' : String(s);
-    return s.charAt(0) === '#' ? s.slice(1) : s;
-  }
-
-  function nodeRegionEvidence(n, region) {
-    var want = normRegion(region);
-    var ev = { declared: false, observed: false };
-    if (!want || !n) return ev;
-    var d = Array.isArray(n.declared_regions) ? n.declared_regions : [];
-    for (var i = 0; i < d.length; i++) { if (normRegion(d[i]) === want) { ev.declared = true; break; } }
-    var t = Array.isArray(n.transported_scopes) ? n.transported_scopes : [];
-    for (var j = 0; j < t.length; j++) { if (normRegion(t[j]) === want) { ev.observed = true; break; } }
-    return ev;
-  }
 
   // position returns [lat, lon] for a node that can be placed, else null.
   // 0,0 is the "no position" placeholder, as on the live page.
