@@ -357,6 +357,13 @@ test('renderVersionCard: a version that is not a release is shown without a link
   assert.ok(!card.includes('releases/tag'), 'should not link to a nonexistent tag: ' + card);
 });
 
+test('renderVersionCard: a version that is not a release is escaped', () => {
+  const sb = loadPerf();
+  const card = sb.ctx.renderVersionCard({ version: '<img src=x onerror=alert(1)>&', commit: 'unknown' });
+  assert.ok(!card.includes('<img'), 'version written as markup: ' + card);
+  assert.ok(card.includes('&lt;img src=x onerror=alert(1)&gt;&amp;'), 'version not shown escaped: ' + card);
+});
+
 test('renderVersionCard: returns empty string for null health', () => {
   const sb = loadPerf();
   assert.strictEqual(sb.ctx.renderVersionCard(null), '');

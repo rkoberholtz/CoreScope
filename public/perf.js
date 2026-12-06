@@ -107,7 +107,7 @@ function renderVersionCard(health) {
     var vTag = 'v' + release[1];
     parts.push('<a href="' + GH + '/releases/tag/' + vTag + '" target="_blank" rel="noopener">' + vTag + '</a>');
   } else if (ver) {
-    parts.push(ver);
+    parts.push(String(ver).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
   }
   if (sha) parts.push('<a href="' + commitRepo + '/commit/' + sha + '" target="_blank" rel="noopener">' + sha.slice(0, 7) + '</a>');
   // The fork's CI publishes each image with a release build-<commit> holding its changelog.
