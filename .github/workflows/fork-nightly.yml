@@ -3,7 +3,9 @@ name: Nightly fork image
 # Fork-only. Once a day, on a push to deploy, or by hand: merge upstream/master
 # and the features in .github/fork/features.txt into deploy, run upstream's own test jobs (read from deploy.yml by
 # .github/fork/run-upstream-job.py) on the result, build the amd64 image, and
-# only when everything passed move deploy forward and publish :<sha> + :latest.
+# only when everything passed move deploy forward and publish :<sha> + :latest,
+# with a GitHub Release build-<sha> holding the changelog since the previous
+# published build (.github/fork/release_notes.py).
 #
 # The merge job is the check: when the merge brings in nothing new and the
 # image for deploy's commit already exists, it stops there (under a minute) and
@@ -25,7 +27,7 @@ name: Nightly fork image
 #
 # Needs: secret FORK_PUSH_TOKEN (fine-grained PAT, this repo, Contents + Workflows
 # read/write; GITHUB_TOKEN may not push commits that touch .github/workflows/,
-# and upstream's often do), Actions write access on the ghcr package, and this
+# and upstream's often do; it also creates the releases), Actions write access on the ghcr package, and this
 # file on the default branch (schedules only run from there).
 on:
   schedule:
@@ -96,6 +98,8 @@ jobs:
           git remote add upstream "$UPSTREAM_URL"
           git fetch --no-tags upstream master
           git fetch upstream '+refs/tags/v*:refs/tags/v*'
+          # This fork's published builds: the changelog's baseline.
+          git fetch --no-tags origin '+refs/tags/build-*:refs/tags/build-*'
           before=$(git rev-parse HEAD)
           # The features to merge after upstream/master. Carried PRs: fetches
           # their heads, and may commit a retire or replace step on deploy.
@@ -132,6 +136,11 @@ jobs:
             # deploy itself is protected from force pushes; this one is not.
             git push --force origin "HEAD:refs/heads/deploy-candidate"
             echo "Building $short ($app_version): $(git log --oneline "$before..HEAD" | wc -l) new commits." | tee -a "$GITHUB_STEP_SUMMARY"
+            # The changelog for this image's release, while the carried PRs'
+            # heads are still here. Published only with the image.
+            mkdir -p "$RUNNER_TEMP/release"
+            python .github/fork/release_notes.py --new HEAD --fallback "$before" \
+              --version "$app_version" --out "$RUNNER_TEMP/release/notes.md"
           fi
           {
             echo "build=$build"
@@ -142,12 +151,21 @@ jobs:
             echo "version_tag=${app_version//+/-}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Keep the changelog for the publish job
+        if: steps.merge.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release/notes.md
+          retention-days: 7
+
       - name: Test fork tooling, check the README, read versions from deploy.yml
         id: versions
         run: |
           python .github/fork/test_run_upstream_job.py
           python .github/fork/test_check_fork_readme.py
           python .github/fork/test_fork_features.py
+          python .github/fork/test_release_notes.py
           # README's fork section must list exactly the features in features.txt.
           python .github/fork/check-fork-readme.py --features .github/fork/features.txt
           python .github/fork/run-upstream-job.py --versions | tee -a "$GITHUB_OUTPUT"
@@ -267,6 +285,12 @@ jobs:
             APP_VERSION=${{ needs.merge.outputs.app_version }}
             GIT_COMMIT=${{ needs.merge.outputs.short }}
             BUILD_TIME=${{ env.BUILD_TIME }}
+          # Shown in Portainer's image details; url is this build's changelog.
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.merge.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.merge.outputs.app_version }}
+            org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}/releases/tag/build-${{ needs.merge.outputs.short }}
           cache-from: type=gha,scope=fork-amd64
           cache-to: type=gha,mode=max,scope=fork-amd64
 
@@ -327,6 +351,35 @@ jobs:
           docker push "$IMAGE:$VERSION_TAG"
           docker push "$IMAGE:latest"
           echo "Published $IMAGE:$SHORT, :$VERSION_TAG and :latest ($(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$SHORT"))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release
+
+      - name: Release build-${{ needs.merge.outputs.short }} with the changelog
+        env:
+          # Contents write; the job's GITHUB_TOKEN stays read-only.
+          GH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="build-$SHORT"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag"
+          # A forced rebuild of a published commit keeps that commit's release.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag exists already: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release/notes.md"
+          {
+            echo "### Image"
+            echo
+            echo "- \`$IMAGE:$SHORT\`, also published as \`:$VERSION_TAG\` and \`:latest\`"
+            echo "- digest \`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$SHORT")\`"
+          } >> "$notes"
+          # Creates the tag on $SHA (deploy's new head) with the release.
+          gh release create "$tag" --target "$SHA" --title "$APP_VERSION ($SHORT)" --notes-file "$notes"
+          echo "Changelog: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Delete deploy-candidate
         if: always()
