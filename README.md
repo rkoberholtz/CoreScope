@@ -22,7 +22,7 @@ the container.
 
 What the fork adds:
 
-- **Region contours** (branch: `feat/region-scope-contours`): a **Region
+- **Region contours**, fork-only (branch: `feat/region-scope-contours`): a **Region
   contours** layer on the Map and Live pages, ticked in the layers menu under
   **Overlays** (next to upstream's Tropospheric ducting). It draws one coloured
   area per MeshCore region scope: a circle round each repeater of the scope (4 km by
@@ -34,15 +34,15 @@ What the fork adds:
   the other, and names both ends in the My repeaters link arrow. See
   [Region contours](docs/user-guide/map.md#region-contours) and
   [its settings](docs/user-guide/configuration.md#region-contours).
-- **More live-map audio voices** (branch: `feat/audio-voices`): `metal`,
+- **More live-map audio voices**, fork-only (branch: `feat/audio-voices`): `metal`,
   `synthmetal`, `technoir`, `ambient`, `dub`, `acid` and `lofi` in the Live page's
   **Voice** menu, built on a shared synth kit (FM, acid bass, swing, crackle, dub
   echo). See [Live map audio voices](docs/audio-voices.md).
-- **Fork-aware version links** (branch: `feat/fork-version-links`): the Perf
+- **Fork-aware version links**, fork-only (branch: `feat/fork-version-links`): the Perf
   page links a `git describe` version to the upstream release it's based on, and a
   `+owner` build's commit to that owner's fork, with a **changes** link to the
   build's release.
-- **meshseq tunes** (branch: `feat/meshseq`): plays
+- **meshseq tunes**, fork-only (branch: `feat/meshseq`): plays
   [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
   [gurton-thego](https://github.com/gurton-thego), inside channel messages.
   A tune, alone or inside other text, becomes a small player (Play/Stop,
