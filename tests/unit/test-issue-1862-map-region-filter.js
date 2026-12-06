@@ -53,8 +53,9 @@ function makeSandbox(stored) {
   vm.createContext(ctx);
   loadApiBase(ctx);
   vm.runInContext(fs.readFileSync('public/roles.js', 'utf8'), ctx);
-  // The region helpers live in scope-contours.js, shared with the region
-  // contours; index.html loads it before map.js.
+  // The region helpers live in region-evidence.js, shared with the region
+  // contours (scope-contours.js); index.html loads both before map.js.
+  vm.runInContext(fs.readFileSync('public/region-evidence.js', 'utf8'), ctx);
   vm.runInContext(fs.readFileSync('public/scope-geometry.js', 'utf8'), ctx);
   vm.runInContext(fs.readFileSync('public/scope-contours.js', 'utf8'), ctx);
   for (const k of Object.keys(ctx.window)) ctx[k] = ctx.window[k];
@@ -393,9 +394,9 @@ async function makePage(opts) {
   vm.createContext(ctx);
   loadApiBase(ctx);
   vm.runInContext(fs.readFileSync('public/roles.js', 'utf8'), ctx);
-  // The region helpers live in scope-contours.js, shared with the region
-  // contours; index.html loads it before map.js. noContours leaves it out,
-  // as upstream's map.js-only harnesses do.
+  // The region helpers live in region-evidence.js; index.html loads it and
+  // the region contours before map.js. noContours leaves the contours out.
+  vm.runInContext(fs.readFileSync('public/region-evidence.js', 'utf8'), ctx);
   if (!opts.noContours) {
     vm.runInContext(fs.readFileSync('public/scope-geometry.js', 'utf8'), ctx);
     vm.runInContext(fs.readFileSync('public/scope-contours.js', 'utf8'), ctx);
@@ -517,10 +518,11 @@ async function atest(name, fn) {
     assert.strictEqual(p.el('mcRegionChipText').innerHTML, '', 'chip text written through innerHTML');
   });
 
-  await atest('without scope-contours.js the map still starts; a region filter then matches no node', async () => {
+  await atest('without scope-contours.js the map still starts and the region filter still works', async () => {
     const p = await makePage({ nodes: RENDER_NODES, observers: [], noContours: true, stored: { 'meshcore-map-region-filter': 'be' } });
     assert.strictEqual(p.el('mcRegionChipText').textContent, 'Region: #be');
-    assert.deepStrictEqual(markerNames(p.markers()), [], 'nodes matched a region with no region helpers loaded');
+    // The region helpers are roles.js's, not the overlay's.
+    assert.deepStrictEqual(markerNames(p.markers()), ['be-declared', 'be-observed']);
     assert.strictEqual(p.pageOverlays().length, 0, 'Region contours offered without scope-contours.js');
   });
 

@@ -24,6 +24,7 @@ const escSrc = fs.readFileSync(path.join(REPO_ROOT, 'public', 'app.js'), 'utf8')
 assert.ok(escSrc, 'escapeHtml not found in app.js');
 const sandbox = { window: {}, setTimeout, clearTimeout, URLSearchParams, escapeHtml: vm.runInNewContext('(' + escSrc[0].replace(/^function escapeHtml/, 'function') + ')') };
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'region-evidence.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-geometry.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-contours.js'), 'utf8'), sandbox);
 const SC = sandbox.window.ScopeContours;
@@ -288,13 +289,14 @@ test('hashFlag reads ?contours=, null when absent', () => {
   assert.strictEqual(SC.hashFlag('#/map?contours=yes'), null);
 });
 
-test('writeHashFlag sets and clears the param, keeping the others, without history', () => {
+test('writeHashFlag writes 1 or 0, keeping the others, without history', () => {
   const us = { window: {}, location: { hash: '#/map?lat=40.7&zoom=9' }, URLSearchParams };
   const calls = [];
   us.history = { replaceState: (s, t, h) => { calls.push(h); us.location.hash = h; } };
   vm.createContext(us);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'url-state.js'), 'utf8'), us);
   us.window.URLState = us.window.URLState || us.URLState;
+  vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'region-evidence.js'), 'utf8'), us);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-geometry.js'), 'utf8'), us);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-contours.js'), 'utf8'), us);
   const S = us.window.ScopeContours;
@@ -303,8 +305,12 @@ test('writeHashFlag sets and clears the param, keeping the others, without histo
   assert.ok(/lat=40\.7/.test(us.location.hash) && /zoom=9/.test(us.location.hash), us.location.hash);
   S.writeHashFlag(true);
   assert.strictEqual(calls.length, 1, 'no rewrite when nothing changes');
+  // Off is written too: a link shared with the contours off opens with them
+  // off, whatever the receiver last chose.
   S.writeHashFlag(false);
-  assert.strictEqual(S.hashFlag(us.location.hash), null, us.location.hash);
+  assert.strictEqual(S.hashFlag(us.location.hash), false, us.location.hash);
+  assert.ok(/lat=40\.7/.test(us.location.hash) && /zoom=9/.test(us.location.hash), us.location.hash);
+  assert.strictEqual(calls.length, 2);
 });
 
 console.log('\n=== scope-contours.js: pulse coalescing ===');
@@ -1015,6 +1021,7 @@ function listSandbox(hash, stored) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'url-state.js'), 'utf8'), ctx);
   ctx.window.URLState = ctx.window.URLState || ctx.URLState;
+  vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'region-evidence.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-geometry.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-contours.js'), 'utf8'), ctx);
   return { S: ctx.window.ScopeContours, ctx, store };
@@ -1140,6 +1147,7 @@ function prng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0;
 // doubles the time. Same file, same code; only the realm differs.
 const SCmain = (() => {
   const win = {};
+  new Function('window', fs.readFileSync(path.join(REPO_ROOT, 'public', 'region-evidence.js'), 'utf8'))(win);
   new Function('window', fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-geometry.js'), 'utf8'))(win);
   new Function('window', 'escapeHtml', fs.readFileSync(path.join(REPO_ROOT, 'public', 'scope-contours.js'), 'utf8'))(win, sandbox.escapeHtml);
   return win.ScopeContours;
