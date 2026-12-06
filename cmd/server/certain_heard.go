@@ -7,6 +7,20 @@ import (
 	"github.com/meshcore-analyzer/packetpath"
 )
 
+// LastCertainRelayMap snapshots only the requested keys: O(page size), with
+// one read lock and no packet scan. Keys retain the caller's casing.
+func (s *PacketStore) LastCertainRelayMap(pubkeys []string) map[string]time.Time {
+	latest := make(map[string]time.Time, len(pubkeys))
+	s.mu.RLock()
+	for _, pk := range pubkeys {
+		if ts := s.certainRelayed[strings.ToLower(pk)]; !ts.IsZero() {
+			latest[pk] = ts
+		}
+	}
+	s.mu.RUnlock()
+	return latest
+}
+
 // Certain liveness (#2260). certainHeard holds, per pubkey, the newest
 // FirstSeen of a transmission that can only have come from that node:
 //
@@ -54,6 +68,27 @@ func (tx *StoreTx) signatureFailed() bool {
 	}
 	v, ok := tx.ParsedDecoded()["signatureValid"].(bool)
 	return ok && !v
+}
+
+// decodeFailed reports a frame the decoder rejected: every Error it sets
+// is structural ("too short"). Such a frame is corrupted, and its path is no
+// evidence either: a flipped path-length byte turns payload bytes into hops.
+// Seen live: an advert whose path byte read 0x36 (54 one-byte hops) instead
+// of 0x06 read its sender's key and signature as hops, the payload left was
+// "too short for advert", and every repeater whose unique 1-byte prefix
+// matched one of those bytes was certainly "heard" (19 nodes at once).
+func (tx *StoreTx) decodeFailed() bool {
+	if !strings.Contains(tx.DecodedJSON, `"error"`) && !strings.Contains(tx.DecodedJSON, `\u`) {
+		return false
+	}
+	e, _ := tx.ParsedDecoded()["error"].(string)
+	return e != ""
+}
+
+// noEvidence reports a frame that proves nothing about who transmitted it:
+// undecodable (decodeFailed) or an advert with a failed signature.
+func (tx *StoreTx) noEvidence() bool {
+	return tx.decodeFailed() || tx.signatureFailed()
 }
 
 // relayHopHexLen is the hex length of one relay hop in this frame, or 0 when
@@ -106,8 +141,19 @@ func observedRelayHopHexLen(raw, pathJSON string) uint8 {
 // observation, using the same membership/uniqueness rule as certainFor.
 // Caller holds s.mu for writing and has indexed the relay attribution.
 func (s *PacketStore) noteCertainRelays(tx *StoreTx, obs *StoreObs, pm *prefixMap) {
-	if obs == nil || obs.relayHopHexLen == 0 || pm == nil || tx.signatureFailed() {
+	if tx == nil || obs == nil || obs.relayHopHexLen == 0 || pm == nil || tx.noEvidence() {
 		return
+	}
+	// Use the transmission's first_seen, as certainHeard does, never a late
+	// duplicate's observation time/LatestSeen. Parse once per eligible frame
+	// so invalid dates cannot poison the maximum and offsets/fractions compare
+	// chronologically. Only adverts need decoding; ordinary payloads stay cold.
+	relayTime, _ := parseRelayTS(tx.FirstSeen)
+	var advertSender string
+	canProveForwarding := true
+	if tx.PayloadType != nil && *tx.PayloadType == payloadTypeAdvert {
+		advertSender, _ = tx.ParsedDecoded()["pubKey"].(string)
+		canProveForwarding = advertSender != ""
 	}
 	for pos := 0; ; {
 		hop, next, ok := nextPathHop(obs.PathJSON, pos)
@@ -120,6 +166,15 @@ func (s *PacketStore) noteCertainRelays(tx *StoreTx, obs *StoreObs, pm *prefixMa
 			pk := strings.ToLower(c[0].PublicKey)
 			if s.nodeHasTx(pk, tx) && uniqueHopPrefix(pk, int(obs.relayHopHexLen), pm) {
 				s.noteCertainHeard(pk, tx)
+				// Originating an advert proves transmission, not forwarding.
+				// A different node's observed hop can forward that same advert.
+				// An unknown advert origin cannot prove forwarding either.
+				if canProveForwarding && !strings.EqualFold(pk, advertSender) && relayTime.After(s.certainRelayed[pk]) {
+					if s.certainRelayed == nil {
+						s.certainRelayed = make(map[string]time.Time)
+					}
+					s.certainRelayed[pk] = relayTime
+				}
 			}
 		}
 	}
@@ -184,7 +239,7 @@ func (pm *prefixMap) markRetired(db *DB) error {
 // prefix map of now, certainHeard the one at ingest. Caller holds s.mu for
 // reading: late duplicates can upgrade an observation's retained evidence.
 func certainFor(tx *StoreTx, pk string, pm *prefixMap) bool {
-	if tx == nil || pk == "" || tx.signatureFailed() {
+	if tx == nil || pk == "" || tx.noEvidence() {
 		return false
 	}
 	if tx.DecodedJSON != "" && strings.Contains(tx.DecodedJSON, "ubKey") {
