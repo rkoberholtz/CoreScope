@@ -114,6 +114,7 @@ func routeDescriptions() map[string]routeMeta {
 		"POST /api/admin/notifications/push-relay":             {Summary: "Enroll the analyzer with a push relay (admin)", Description: "Body {relayOrigin}: a preset's origin or any HTTPS relay origin. When the server configuration locks the origin, relayOrigin may be omitted and otherwise must match it. 400 without a relay or for a non-HTTPS origin. Proves control of the configured public HTTPS origin. Requires the admin session and CSRF token.", Tag: "users", Session: true},
 		"PUT /api/admin/notifications/push-relay":              {Summary: "Pause or resume push delivery (admin)", Description: "Set paused to true or false. Keeps the relay enrollment and device links. Requires the admin session and CSRF token.", Tag: "users", Session: true},
 		"DELETE /api/admin/notifications/push-relay":           {Summary: "Disconnect the push relay (admin)", Description: "For self-service enrollments, revokes the analyzer at the relay and removes its local push state. Requires the admin session and CSRF token.", Tag: "users", Session: true},
+		"GET /api/admin/notifications/pushover":                {Summary: "Pushover status (admin)", Description: "Read-only. Returns {state, connect?, users, queued, sent30d, maxPerMonth?, lastSentAt?}. state is configured, not_configured (no userManagement.notifications.pushover) or notifications_disabled. users counts active users with Pushover on, queued the unexpired messages waiting, sent30d the messages sent in the last 30 days against maxPerMonth. lastSentAt is the newest send in the kept log (about 32 days), omitted without one. connect is true when a subscription code offers Connect Pushover. Never returns the token or user keys.", Tag: "users", Session: true},
 		"GET /api/push-relay/enrollment-proof":                 {Summary: "Verify public analyzer control during push relay enrollment", Description: "During an active enrollment only, returns a signature binding the requesting relay's origin to its unpadded base64url-encoded 32-byte challenge (see docs/specs/2026-11-22-push-relay-contract.md).", Tag: "users", QueryParams: []paramMeta{{Name: "challenge", Type: "string"}}},
 		"GET /api/admin/stats":                                 {Summary: "User figures for the admin overview (admin)", Description: "Accounts by status, active admins, pending accounts older than 24 hours (stuckPending), bouncing addresses, registrations in 7 and 30 days and per UTC day for 30 days (newPerDay, oldest first), users active in 7 and 30 days, logins and failed logins in 24 hours, mail sent in 7 days by latest delivery status (mail7d), accounts with 5 or more failed logins in 24 hours (guessing: [{userId, displayName, failed}]), and mailDeliveryStatus: false when the provider (smtp) cannot report delivery events, so mail counts only as sent.", Tag: "users", Session: true},
 		"POST /api/admin/mail/test":                            {Summary: "Send a test mail to your own address (admin)", Description: "Sends a fixed test mail to the calling admin's own address through the configured provider; the address is never a parameter and any body is ignored. 200 {ok: true, provider, messageId}; 502 {ok: false, provider, error} with the provider's error text, addresses redacted. Recorded in the mail log with purpose test and as a mail.test audit row with detail {provider, result: ok|failed}. 401 not logged in, 403 not an admin or CSRF failure, 429 above 3 test mails per admin and per IP address per 10 minutes (Retry-After in seconds).", Tag: "users", Session: true},
@@ -217,6 +218,8 @@ func routeDescriptions() map[string]routeMeta {
 			QueryParams: []paramMeta{
 				{Name: "days", Description: "Lookback window in days (default 7, clamped 1-365)", Type: "integer"},
 			}},
+		"GET /api/nodes/{pubkey}/reach": {Summary: "Get observed node reach", Description: "Directional links and direct observers for a 64-character hex public key. The observation scan is capped at 200,000 matching receptions and excludes TX reports. Neighbor degree and rank use all-time edges. Returns 400 for a malformed key, 404 for an unknown or hidden node, 429 with Retry-After when a cold report must be retried, or 500 when report computation fails.", Tag: "nodes",
+			QueryParams: []paramMeta{{Name: "days", Type: "integer", Description: "Lookback in days. Missing or non-integer values use 7. Parsed integers are clamped to 1–30."}}, Response: schemaRef("NodeReachResponse")},
 		"GET /api/nodes/{pubkey}/neighbors": {Summary: "Get node neighbors", Description: "Returns the queried node's first-hop neighbors with affinity scores and observation metadata (count, SNR, distance, observers). Ambiguous edges carry candidate pubkeys.", Tag: "nodes", Response: schemaRef("NodeNeighborsResponse")},
 
 		"GET /api/nodes/clock-skew": {Summary: "Fleet clock-skew summaries", Description: "Returns an array of clock-skew summaries for nodes with available data, enriched with nodeName/nodeRole when known. Fleet rows omit samples, recentHashEvidence and calibrationSummary; use the single-node endpoint for that detail. Returns an empty array when no store or no clock-skew data is available.", Tag: "nodes", Response: schemaRef("FleetClockSkewResponse"),
@@ -312,6 +315,8 @@ func routeDescriptions() map[string]routeMeta {
 // would otherwise be nested untyped map literals (AGENTS.md).
 type openAPISchema struct {
 	Type                 string                   `json:"type"`
+	Format               string                   `json:"format,omitempty"`
+	Pattern              string                   `json:"pattern,omitempty"`
 	Description          string                   `json:"description,omitempty"`
 	Nullable             bool                     `json:"nullable,omitempty"`
 	Enum                 []string                 `json:"enum,omitempty"`
@@ -610,6 +615,49 @@ func componentSchemas() map[string]interface{} {
 				"ambiguous":      map[string]interface{}{"type": "boolean"},
 				"unresolved":     map[string]interface{}{"type": "boolean"},
 				"candidates":     map[string]interface{}{"type": "array", "items": schemaRef("CandidateEntry")},
+			},
+		},
+		"NodeReachResponse": openAPISchema{
+			Type: "object", Required: []string{"node", "window", "reliable_tokens", "importance", "direct_observers", "links"},
+			Properties: map[string]openAPISchema{
+				"node": {
+					Type: "object", Required: []string{"pubkey", "name", "role", "lat", "lon", "first_seen"},
+					Properties: map[string]openAPISchema{
+						"pubkey": {Type: "string"}, "name": {Type: "string"}, "role": {Type: "string"},
+						"lat": {Type: "number", Nullable: true}, "lon": {Type: "number", Nullable: true},
+						"first_seen":          {Type: "string", Description: "Empty when unknown."},
+						"default_scope":       {Type: "string", Description: "Scope inferred from observed adverts, when available."},
+						"configured_scope":    {Type: "string", Description: "Confirmed scope read back from the node, when available."},
+						"configured_scope_at": {Type: "string", Description: "Time of the confirmed scope reading, when available."},
+					},
+				},
+				"window": {Type: "object", Required: []string{"days", "since"}, Properties: map[string]openAPISchema{
+					"days":  {Type: "integer", Description: "Lookback after clamping to 1–30 days."},
+					"since": {Type: "string", Format: "date-time", Description: "Inclusive UTC cutoff used to select observations. Retained history and the scan cap can limit the evidence available."},
+				}},
+				"reliable_tokens": {Type: "array", Items: &openAPISchema{Type: "string", Pattern: "^([0-9A-F]{2}){1,3}$"}, Description: "Sorted 1-, 2- or 3-byte uppercase hex prefixes that resolve uniquely to this node among relay-capable nodes."},
+				"importance": {Type: "object", Required: []string{"neighbor_degree", "degree_rank", "nodes_with_edges", "relay_observations", "bidirectional_links", "direct_observers"}, Properties: map[string]openAPISchema{
+					"neighbor_degree":     {Type: "integer", Description: "All-time neighbor degree."},
+					"degree_rank":         {Type: "integer", Description: "All-time degree rank. Ties share a rank and zero means unranked."},
+					"nodes_with_edges":    {Type: "integer", Description: "Size of the ranked population."},
+					"relay_observations":  {Type: "integer", Description: "Eligible observations in the window with this node in the path."},
+					"bidirectional_links": {Type: "integer"}, "direct_observers": {Type: "integer"},
+				}},
+				"direct_observers": {Type: "array", Items: &openAPISchema{Type: "object", Required: []string{"pubkey", "name", "count", "avg_snr", "lat", "lon", "distance_km"}, Properties: map[string]openAPISchema{
+					"pubkey": {Type: "string"}, "name": {Type: "string"}, "count": {Type: "integer"},
+					"avg_snr": {Type: "number", Nullable: true, Description: "Mean reported SNR in dB, or null without a reading."},
+					"lat":     {Type: "number", Nullable: true}, "lon": {Type: "number", Nullable: true},
+					"distance_km": {Type: "number", Nullable: true, Description: "Distance between reported positions, or null if either is missing."},
+				}}},
+				"links": {Type: "array", Items: &openAPISchema{Type: "object", Required: []string{"pubkey", "name", "role", "lat", "lon", "we_hear", "they_hear", "bottleneck", "bidir", "distance_km"}, Properties: map[string]openAPISchema{
+					"pubkey": {Type: "string"}, "name": {Type: "string"}, "role": {Type: "string"},
+					"lat": {Type: "number", Nullable: true}, "lon": {Type: "number", Nullable: true},
+					"we_hear":     {Type: "integer", Description: "Attributed incoming hop occurrences from this neighbor to the node."},
+					"they_hear":   {Type: "integer", Description: "Attributed outgoing hop occurrences from the node to this neighbor."},
+					"bottleneck":  {Type: "integer", Description: "The smaller directional count."},
+					"bidir":       {Type: "boolean", Description: "Both directions have observations."},
+					"distance_km": {Type: "number", Nullable: true, Description: "Distance between reported positions, or null if either is missing."},
+				}}},
 			},
 		},
 		"NodeNeighborsResponse": map[string]interface{}{
