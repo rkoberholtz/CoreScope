@@ -110,6 +110,8 @@ function renderVersionCard(health) {
     parts.push(ver);
   }
   if (sha) parts.push('<a href="' + commitRepo + '/commit/' + sha + '" target="_blank" rel="noopener">' + sha.slice(0, 7) + '</a>');
+  // The fork's CI publishes each image with a release build-<commit> holding its changelog.
+  if (fork && sha) parts.push('<a href="' + commitRepo + '/releases/tag/build-' + sha + '" target="_blank" rel="noopener">changes</a>');
   return '<div class="perf-card"><div class="perf-num perf-num--small">' + parts.join(' · ') + '</div><div class="perf-label">Version</div></div>';
 }
 

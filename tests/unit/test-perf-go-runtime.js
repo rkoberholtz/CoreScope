@@ -334,6 +334,22 @@ test('renderVersionCard: a fork build (+owner) links its commit to the fork', ()
   assert.ok(card.includes('https://github.com/rkoberholtz/CoreScope/commit/1b8dd014'), 'commit should link to the fork: ' + card);
 });
 
+test('renderVersionCard: a fork build links "changes" to its build release', () => {
+  const sb = loadPerf();
+  const card = sb.ctx.renderVersionCard({ version: 'v3.15.0-38-g15e2d2a4+rkoberholtz', commit: '1b8dd014' });
+  assert.ok(card.includes('href="https://github.com/rkoberholtz/CoreScope/releases/tag/build-1b8dd014"'),
+    'should link the fork build release: ' + card);
+  assert.ok(card.includes('>changes</a>'), 'link text should be "changes": ' + card);
+});
+
+test('renderVersionCard: no "changes" link for an upstream build or a fork build without a commit', () => {
+  const sb = loadPerf();
+  const upstream = sb.ctx.renderVersionCard({ version: 'v3.15.0-38-g15e2d2a4', commit: '1b8dd014' });
+  assert.ok(!upstream.includes('changes'), 'upstream build: ' + upstream);
+  const noCommit = sb.ctx.renderVersionCard({ version: 'v3.15.0+rkoberholtz', commit: 'unknown' });
+  assert.ok(!noCommit.includes('changes'), 'fork build, no commit: ' + noCommit);
+});
+
 test('renderVersionCard: a version that is not a release is shown without a link', () => {
   const sb = loadPerf();
   const card = sb.ctx.renderVersionCard({ version: 'edge', commit: 'unknown' });
