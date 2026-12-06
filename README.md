@@ -12,7 +12,9 @@ each push to `deploy`, the [`fork-nightly`](.github/workflows/fork-nightly.yml)
 workflow merges upstream's `master` and the features below
 ([`features.txt`](.github/fork/features.txt)) into `deploy`, then runs upstream's own
 Go, race and E2E test jobs on the result. Only a build that passes is published as
-`:latest`, `:<commit>` and `:<version>`. After a merge conflict or a failed test,
+`:latest`, `:<commit>` and `:<version>`, with a
+[release](https://github.com/rkoberholtz/CoreScope/releases) `build-<commit>` listing
+what changed since the previous image. After a merge conflict or a failed test,
 `:latest` stays on the last good image, and the badge above turns red. The version reads
 `v3.15.0-37-g15e2d2a4+rkoberholtz`, upstream's `git describe` plus the fork's name.
 To go back to upstream, use `ghcr.io/kpa-clawbot/corescope:latest` and recreate
@@ -38,7 +40,8 @@ What the fork adds:
   echo). See [Live map audio voices](docs/audio-voices.md).
 - **Fork-aware version links** (branch: `feat/fork-version-links`): the Perf
   page links a `git describe` version to the upstream release it's based on, and a
-  `+owner` build's commit to that owner's fork.
+  `+owner` build's commit to that owner's fork, with a **changes** link to the
+  build's release.
 - **meshseq tunes** (branch: `feat/meshseq`): plays
   [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
   [gurton-thego](https://github.com/gurton-thego), inside channel messages.
