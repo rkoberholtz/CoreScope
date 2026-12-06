@@ -681,7 +681,7 @@
     if (h !== location.hash) history.replaceState(null, '', h);
   }
 
-  function writeHashFlag(on) { writeHash({ contours: on ? '1' : null }); }
+  function writeHashFlag(on) { writeHash({ contours: on ? '1' : '0' }); }
 
   // initialHidden: the URL wins, then the stored choice, shared by the map
   // and live pages.
