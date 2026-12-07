@@ -279,11 +279,9 @@
     var d = deps();
     var empty = listEl.querySelector('.live-media-empty');
     if (empty) listEl.removeChild(empty);
-    var holder = root.document.createElement('div');
-    holder.innerHTML = cardHtml(m, d.MS, d.MCO);
-    var card = holder.firstChild;
-    listEl.insertBefore(card, listEl.firstChild);
-    while (listEl.children.length > MAX_CARDS) listEl.removeChild(listEl.lastChild);
+    listEl.insertAdjacentHTML('afterbegin', cardHtml(m, d.MS, d.MCO));
+    var card = listEl.firstElementChild;
+    while (listEl.children.length > MAX_CARDS) listEl.removeChild(listEl.lastElementChild);
     if (m.image && d.MCO) d.MCO.hydrate(card);
   }
 

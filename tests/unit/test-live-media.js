@@ -1,5 +1,6 @@
 /**
- * Live page media window (public/live-media.js), in jsdom with the real
+ * Live page media window (public/live-media.js), in a vm sandbox with a
+ * minimal DOM (CI's unit step has no node_modules), with the real
  * meshseq.js and the real reference decoder; the sound is stubbed (SQ1.play
  * returns an end 3 s after its start, and a fake clock moves time). MCOimg
  * is a stand-in for public/mco-image.js (upstream PR #2557), which this
@@ -18,7 +19,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { JSDOM } = require('jsdom');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -35,36 +36,133 @@ let failed = 0;
 const queue = [];
 function test(name, fn) { queue.push({ name, fn }); }
 
-const PANEL = '<label><input type="checkbox" id="liveMediaToggle"></label>' +
-  '<div class="live-overlay live-media hidden" id="liveMedia"><div class="panel-header">' +
-  '<button class="panel-corner-btn" data-panel="liveMedia"></button>' +
-  '<button class="feed-hide-btn" id="liveMediaClose"></button></div>' +
-  '<div class="panel-content"></div></div>';
+// ── a minimal DOM: what live-media.js and meshseq.js touch (no jsdom: CI's
+// unit step runs without node_modules) ──────────────────────────────────────
+class ClassList {
+  constructor(el) { this.el = el; }
+  get list() { return this.el.className.split(/\s+/).filter(Boolean); }
+  contains(c) { return this.list.includes(c); }
+  add(c) { if (!this.contains(c)) this.el.className = this.list.concat(c).join(' '); }
+  remove(c) { this.el.className = this.list.filter((x) => x !== c).join(' '); }
+  toggle(c, on) { if (on === undefined) on = !this.contains(c); if (on) this.add(c); else this.remove(c); return on; }
+}
+class El {
+  constructor(tag, className, html) {
+    this.tagName = String(tag).toUpperCase();
+    this.className = className || '';
+    this.html = html || null;      // markup inserted as a string: read, not parsed
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = {};
+    this.listeners = {};
+    this.classList = new ClassList(this);
+    const props = {};
+    this.style = { setProperty: (k, v) => { props[k] = v; }, getPropertyValue: (k) => props[k] || '' };
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+  click() { (this.listeners.click || []).forEach((fn) => fn({ target: this })); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    c.parentNode = this;
+    const i = ref ? this.children.indexOf(ref) : -1;
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; return c; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  set innerHTML(h) { this.children = []; this._inner = h; if (h) this.appendChild(fromHtml(h)); }
+  get innerHTML() { return this._inner || ''; }
+  insertAdjacentHTML(where, h) { assert.strictEqual(where, 'afterbegin'); this.insertBefore(fromHtml(h), this.children[0]); }
+  get textContent() { return this.html ? this.html.replace(/<[^>]*>/g, '') : ''; }
+  set textContent(t) { this.html = String(t); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const cls = sel.replace(/^\./, '');
+    const out = [];
+    const walk = (el) => {
+      for (const c of el.children) {
+        if (c.classList.contains(cls)) out.push(c);
+        if (c.html) out.push(...htmlMatches(c.html, cls));
+        walk(c);
+      }
+    };
+    if (this.html) out.push(...htmlMatches(this.html, cls));
+    walk(this);
+    return out;
+  }
+}
+// The outer element of a markup string; its class read from the first tag.
+function fromHtml(h) {
+  const m = /^<(\w+)[^>]*?class="([^"]*)"/.exec(h);
+  return new El(m ? m[1] : 'div', m ? m[2] : '', h);
+}
+// Elements with class `cls` inside markup: their own markup, up to the next '<'.
+function htmlMatches(h, cls) {
+  const out = [];
+  const re = new RegExp('<(\\w+)[^>]*class="([^"]*)"[^>]*>', 'g');
+  let m;
+  while ((m = re.exec(h))) {
+    if (m.index === 0) continue; // the element itself
+    if (m[2].split(/\s+/).includes(cls)) out.push(new El(m[1], m[2], h.slice(re.lastIndex).split('<')[0]));
+  }
+  return out;
+}
+
+function panelDom() {
+  const panel = new El('div', 'live-overlay live-media hidden');
+  const header = panel.appendChild(new El('div', 'panel-header'));
+  header.appendChild(new El('button', 'panel-corner-btn'));
+  header.appendChild(new El('button', 'feed-hide-btn'));
+  panel.appendChild(new El('div', 'panel-content'));
+  const toggle = new El('input');
+  toggle.checked = false;
+  return { panel, toggle };
+}
 
 function page(opts) {
   opts = opts || {};
-  const dom = new JSDOM('<!DOCTYPE html><body>' + PANEL + '</body>', { url: 'http://localhost/#/live', runScripts: 'outside-only' });
-  const w = dom.window;
+  const { panel, toggle } = panelDom();
   const clock = { t: 0 };
   const intervals = [];
   const timeouts = [];
   const calls = { play: [], stop: 0, unlock: 0, hydrate: [] };
-  w.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
-  w.clearInterval = (id) => { intervals[id - 1] = null; };
-  w.setTimeout = (fn) => { timeouts.push(fn); return timeouts.length; };
-  w.clearTimeout = (id) => { timeouts[id - 1] = null; };
-  w.AudioContext = opts.noAudio ? undefined : class {
-    constructor() { this.state = opts.suspended ? 'suspended' : 'running'; }
-    get currentTime() { return clock.t; }
-    resume() { calls.unlock++; this.state = 'running'; return Promise.resolve(); }
+  const store = {};
+  const doc = {
+    createElement: (t) => new El(t),
+    querySelectorAll: () => [], // meshseq's paint(): no players to repaint in this DOM
+    addEventListener() {},
+    head: new El('head'),
   };
+  const w = {
+    console, Map, Set, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite, Date,
+    TextDecoder, TextEncoder,
+    document: doc,
+    localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
+    setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+    clearInterval: (id) => { intervals[id - 1] = null; },
+    setTimeout: (fn) => { timeouts.push(fn); return timeouts.length; },
+    clearTimeout: (id) => { timeouts[id - 1] = null; },
+    addEventListener() {},
+    removeEventListener() {},
+    AudioContext: opts.noAudio ? undefined : class {
+      constructor() { this.state = opts.suspended ? 'suspended' : 'running'; }
+      get currentTime() { return clock.t; }
+      resume() { calls.unlock++; this.state = 'running'; return Promise.resolve(); }
+    },
+  };
+  w.window = w;
+  w.globalThis = w;
   if (opts.stored) w.localStorage.setItem('live-media', 'true');
-  w.eval(PLAYER);
+  vm.createContext(w);
+  vm.runInContext(PLAYER, w);
   w.SQ1.output = () => ({});
   w.SQ1.fit = () => Promise.resolve();
   w.SQ1.play = (ac, song, out, when) => { calls.play.push(when); return (when || clock.t) + 3; };
   w.SQ1.stop = () => { calls.stop++; };
-  w.eval(MESHSEQ);
+  vm.runInContext(MESHSEQ, w);
   if (!opts.noMco) {
     w.CSMcoImage = {
       detect: (t) => (/^im3?:[A-Za-z0-9]+$/.test(String(t).trim()) ? { format: 'im' } : null),
@@ -72,16 +170,14 @@ function page(opts) {
       hydrate: (el) => { calls.hydrate.push(el); return Promise.resolve(1); },
     };
   }
-  w.eval(SRC);
+  vm.runInContext(SRC, w);
   const LM = w.LiveMedia;
-  const doc = w.document;
-  const panel = doc.getElementById('liveMedia');
-  const toggle = doc.getElementById('liveMediaToggle');
   LM.mount(panel, { toggle });
   // Run the meshseq pass timer, as its setInterval would.
   const tick = () => intervals.forEach((f) => f && f());
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
-  const cards = () => Array.from(panel.querySelectorAll('.live-media-card'));
+  const list = panel.querySelector('.panel-content');
+  const cards = () => list.children.filter((c) => c.classList.contains('live-media-card'));
   return { w, LM, MS: w.MeshSeq, doc, panel, toggle, clock, calls, tick, settle, cards, timeouts };
 }
 
@@ -149,7 +245,7 @@ test('on: a tune gets a card and plays by itself; its other observations add not
   assert.strictEqual(s.cards().length, 1);
   assert.strictEqual(s.calls.play.length, 1, 'did not play once');
   assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE));
-  assert.strictEqual(s.cards()[0].querySelector('.sq1-player').classList.contains('sq1-playing'), true, 'card not shown playing');
+  assert.ok(s.cards()[0].html.includes('data-sq1="' + s.MS.detect(RINGTONE).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'), 'card has no player for it');
 });
 
 test('tunes queue and play one after another, each once, and every send plays', async () => {
@@ -305,7 +401,7 @@ test('caps: 20 cards, newest first; 50 waiting tunes, the oldest waiting dropped
 
 test('the panel follows the Live header\'s bottom, and stops when unmounted', () => {
   const s = page();
-  const header = s.doc.createElement('div');
+  const header = new El('div');
   let h = 27;
   Object.defineProperty(header, 'offsetTop', { get: () => 64 });
   Object.defineProperty(header, 'offsetHeight', { get: () => h });
