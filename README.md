@@ -46,16 +46,17 @@ What the fork adds:
   [meshseq](https://github.com/gurton-thego/meshseq) `sq1:` tunes, by
   [gurton-thego](https://github.com/gurton-thego), inside channel messages.
   A tune, alone or inside other text, becomes a small player (Play/Stop,
-  Loop, length, tempo, voices) in Channels and the Packets detail pane, and
-  reads `[Tune]` in the channel list. The
+  Loop, length, tempo, voices, and the tune's own message if it has one) in
+  Channels and the Packets detail pane, and reads `[Tune]` in the channel list. The
   `sq1:` text is hidden behind a Text button, with Copy, to send it again.
   Nothing plays until you click; the player loads only when a tune is on
   screen. Uses code
   from meshseq: its reference decoder and synth
-  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/site/sq1-player.js)
-  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/d87f75d77567c6ad09ba414beb670dca17e6c1ab/test-vectors.json),
-  copied unchanged from commit `d87f75d7` (MIT licence, kept with the copy in
-  `public/vendor/meshseq-d87f75d7/`). See
+  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/fc4b255a5692c5962e2f561a870b0803f93ec805/site/sq1-player.js)
+  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/fc4b255a5692c5962e2f561a870b0803f93ec805/test-vectors.json),
+  copied unchanged from commit `fc4b2550` (meshseq 0.9.0: chords, swing, glide
+  and a message; MIT licence, kept with the copy in
+  `public/vendor/meshseq-fc4b2550/`). See
   [Tunes (meshseq)](docs/user-guide/channels.md#tunes-meshseq).
 - **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
   (branch: `feat/mcoimg`): upstream pull request
@@ -64,6 +65,13 @@ What the fork adds:
   sent on MeshCore channels, including those sent as channel data; Packets and
   Live show `[Image]`. The build merges the PR's latest commits each run, and
   removes this entry and the carried copy by itself once upstream merges it.
+- **Live media window**, fork-only (branch: `feat/live-media`): a **Media** toggle
+  on the Live page opens a panel of the pictures (MCOimg) and meshseq tunes sent
+  on the mesh, newest first. Tunes play by themselves, one after another, every
+  time one is sent; **Sound on/off** in the panel stops them. Browsers need a
+  click before sound, so after a reload the panel waits for one. Built on
+  `feat/meshseq`; pictures need the MCOimg feature above. See
+  [Media window](docs/user-guide/live.md#media-window).
 - **Nightly image CI** (fork-only, on `deploy`): `.github/workflows/fork-nightly.yml`
   and `.github/fork/`. It never goes upstream.
 
