@@ -6484,6 +6484,9 @@ path.mc-scope-area.is-hovered { stroke-width: 3; stroke-opacity: 1; fill-opacity
 }
 .sq1-title { font-weight: var(--fw-semibold); }
 .sq1-info { color: var(--text-muted); font-size: var(--fs-sm); }
+/* The tune's own line of text (meshseq extension 7, up to 40 characters). */
+.sq1-message { font-style: italic; overflow-wrap: anywhere; }
+.sq1-message[hidden] { display: none; }
 .sq1-text { display: flex; align-items: flex-start; gap: 8px; }
 .sq1-text[hidden] { display: none; }
 .sq1-text-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--accent-border); }

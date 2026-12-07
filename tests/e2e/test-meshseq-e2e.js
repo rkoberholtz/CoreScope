@@ -4,7 +4,8 @@
  * Needs the fixture server with test-fixtures/meshseq/e2e-seed.sql applied:
  * #meshseq-e2e holds a plain message (Dave), the ringtone demo (Eve), the
  * traveler demo (Frank), a cut-off sq1 that must stay text (Grace), the
- * loop-flag vector (Heidi), and tunes inside other text: after a reply prefix
+ * loop-flag vector (Heidi), a tune with a message (Kim) and one with a chord
+ * group (Liam), and tunes inside other text: after a reply prefix
  * (Ivan, "@Eve listen: sq1:…") and with text on both sides (Judy). Real Web Audio in Chromium; SQ1.play and SQ1.stop
  * are wrapped to count calls.
  *
@@ -56,6 +57,8 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
       textShown: p ? !p.querySelector('.sq1-text').hidden && p.querySelector('.sq1-code').offsetParent !== null : null,
       textExpanded: p ? p.querySelector('.sq1-text-btn').getAttribute('aria-expanded') : null,
       code: p ? p.querySelector('.sq1-code').textContent : null,
+      message: p ? p.querySelector('.sq1-message').textContent : null,
+      messageShown: p ? !p.querySelector('.sq1-message').hidden : null,
     };
   }, sender);
   const click = (sender, action) => page.evaluate(({ who, act }) => {
@@ -73,7 +76,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
   });
 
   await page.goto(CHANNEL_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 5, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 7, null, { timeout: 15000 });
   // Count what the page asks of the player.
   await page.evaluate(() => {
     window.__sq1 = { play: 0, stop: 0 };
@@ -92,11 +95,20 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert((await playerOf('Eve')).loop === 'false', 'a tune without the flag starts with Loop on');
   });
 
+  await step('meshseq 0.9: a tune\'s message shows under it; a chord group is one voice', async () => {
+    const kim = await playerOf('Kim');
+    assert(kim.player && kim.messageShown && kim.message === 'happy birthday · bob 🎂', JSON.stringify(kim));
+    const eve = await playerOf('Eve');
+    assert(!eve.messageShown && eve.message === '', 'a tune without a message shows one: ' + JSON.stringify(eve));
+    const liam = await playerOf('Liam');
+    assert(liam.player && liam.info === '0:04 · 120 bpm · 3 voices · drums', JSON.stringify(liam));
+  });
+
   await step('the text is hidden at first, and the player loaded once', async () => {
     const eve = await playerOf('Eve');
     assert(eve.textShown === false && eve.textExpanded === 'false', JSON.stringify(eve));
     assert(eve.code === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', eve.code);
-    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-d87f75d7/sq1-player.js"]').length);
+    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-fc4b2550/sq1-player.js"]').length);
     assert(n === 1, 'player script tags: ' + n);
   });
 

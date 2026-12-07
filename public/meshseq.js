@@ -32,8 +32,11 @@
   var MAX_SCAN = MAX_LEN * 8; // longer messages are not scanned
   var MAX_TUNES = 4;
   var CACHE_MAX = 64;
-  var VENDOR_DIR = 'vendor/meshseq-d87f75d7/';
+  var VENDOR_DIR = 'vendor/meshseq-fc4b2550/';
   var PLAYER_FILE = 'sq1-player.js';
+  // Seconds before a pass ends that the next one is scheduled: the player renders
+  // a pass ahead of time and needs about this long (meshseq README, 0.8.1).
+  var LOOP_AHEAD = 2;
   // Phosphor icons (no emoji: tests/unit/test-issue-1648-m6-final-sweep.js).
   function icon(name) {
     return '<svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#' + name + '"/></svg>';
@@ -126,16 +129,33 @@
     return value;
   }
 
-  /** What the player shows: length, tempo, voices, drums, whether it loops. */
+  /**
+   * What the player shows: length, tempo, voices, drums, whether it loops, and
+   * the tune's message (meshseq extension 7; '' without one).
+   */
   function infoOf(SQ1, song) {
     var steps = SQ1.songLength(song);
     var spq = Number(song.spq) || 4;
     var bpm = Number(song.bpm) || 120;
-    var voices = (song.parts || []).filter(function (p) { return p.notes && p.notes.length; }).length;
     // Any hit in the running order: the main pattern can be empty while the
     // arrangement's other patterns play.
     var drums = !!song.drums && SQ1.drumEvents(song, steps).length > 0;
-    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voices, drums: drums, loop: !!song.loop };
+    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voiceCount(song), drums: drums, loop: !!song.loop,
+      message: song.message ? String(song.message) : '' };
+  }
+
+  // Voices with notes, a voice group (extension 6: one chord part, the editor's
+  // chord lane) counting once, as the player's mix counts it (SQ1.mixOf).
+  function voiceCount(song) {
+    var parts = song.parts || [];
+    var has = function (k) { return !!(parts[k] && parts[k].notes && parts[k].notes.length); };
+    var n = 0;
+    for (var k = 0; k < parts.length; k++) if (has(k)) n++;
+    (song.groups || []).forEach(function (ks) {
+      var on = ks.filter(has).length;
+      if (on > 1) n -= on - 1;
+    });
+    return n;
   }
 
   /** Cached decode; null while the player isn't loaded. */
@@ -218,11 +238,20 @@
         '<button type="button" class="sq1-btn sq1-text-btn" data-sq1-action="text" aria-expanded="' + open + '"' +
           ' title="Show the sq1: text, to copy and send it again">Text</button>' +
       '</div>' +
+      messageHtml(d) +
       '<div class="sq1-text"' + (open ? '' : ' hidden') + '>' +
         '<code class="sq1-code">' + esc(key) + '</code>' +
         '<button type="button" class="sq1-btn sq1-copy" data-sq1-action="copy">Copy</button>' +
       '</div>' +
       '</div>';
+  }
+
+  // The tune's message line: plain text (the player has cleaned it of line
+  // breaks, control characters and direction overrides). Always drawn, hidden
+  // while empty, so paint() can fill it once the player loads.
+  function messageHtml(d) {
+    var m = d && d.info ? d.info.message : '';
+    return '<div class="sq1-message" dir="auto"' + (m ? '' : ' hidden') + '>' + esc(m) + '</div>';
   }
 
   /**
@@ -299,6 +328,11 @@
         loopBtn.setAttribute('aria-pressed', String(loopOn(key)));
       }
       if (info && d) info.textContent = infoText(d.info);
+      var msg = el.querySelector('.sq1-message');
+      if (msg && d) {
+        msg.textContent = d.info.message;
+        msg.hidden = !d.info.message;
+      }
       var open = textOpen.has(key);
       var textBtn = el.querySelector('.sq1-text-btn');
       var textBox = el.querySelector('.sq1-text');
@@ -374,7 +408,7 @@
       var end = SQ1.play(ac, d.song, out);
       mine.timer = setInterval(function () {
         if (active !== mine) return;
-        if (ac.currentTime > end - 0.5 && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
+        if (ac.currentTime > end - LOOP_AHEAD && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
         else if (ac.currentTime >= end) stop();
       }, 100);
       return true;

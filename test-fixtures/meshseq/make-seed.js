@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const HERE = __dirname;
 const V = JSON.parse(fs.readFileSync(path.join(HERE, 'test-vectors.json'), 'utf8')).vectors;
 const byName = (n) => V.find((v) => v.name === n);
-const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-d87f75d7', 'sq1-player.js'));
+const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-fc4b2550', 'sq1-player.js'));
 const CHANNEL = '#meshseq-e2e';
 
 const MESSAGES = [
@@ -24,6 +24,9 @@ const MESSAGES = [
   // Detected, but the bytes are cut off: must stay text.
   ['Grace', 'sq1:' + SQ1.b91encode(Uint8Array.from(Buffer.from(byName('reject: cut off').hex, 'hex')))],
   ['Heidi', byName('loop flag').text],
+  // meshseq 0.9: a tune with a message (extension 7), and one with a chord group (extension 6).
+  ['Kim', byName('extension 7: message').text],
+  ['Liam', byName('extension 6: voice groups').text],
   // Tunes inside other text: a reply prefix, then text on both sides.
   ['Ivan', '@Eve listen: ' + byName('demo: special effect').text],
   ['Judy', 'rave cave ' + byName('demo: rave cave').text + ' enjoy!'],
@@ -33,7 +36,8 @@ const sq = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 const lines = [
   '-- meshseq E2E seed (tests/e2e/test-meshseq-e2e.js), written by make-seed.js:',
   '-- GRP_TXT messages in ' + CHANNEL + ': plain text, the ringtone and traveler demos,',
-  '-- a cut-off sq1 that must stay text, the loop-flag vector, and two tunes',
+  '-- a cut-off sq1 that must stay text, the loop-flag vector, a tune with a message,',
+  '-- one with a chord group, and two tunes',
   '-- inside other text (one after a reply prefix).',
   '-- Apply after migration: sqlite3 <db> < test-fixtures/meshseq/e2e-seed.sql',
 ];
