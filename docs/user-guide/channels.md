@@ -35,7 +35,8 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 - **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
 - **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
-- The line beside the buttons gives its length, tempo, voices and whether it has drums.
+- The line beside the buttons gives its length, tempo, voices and whether it has drums. A chord part (several voices the tune marks as one) counts as one voice.
+- A tune can carry a short message ("happy birthday · bob 🎂"), shown in italics under the player.
 - **Text** shows the `sq1:` text, hidden at first, with **Copy** to put it on the clipboard so you can send the tune again. Over plain `http://` the browser may not allow copying; the text is then selected, ready for Ctrl+C.
 
 In the channel list, a tune's preview reads **[Tune]**.
@@ -44,7 +45,7 @@ Inside other text, a tune runs from `sq1:` to the next space or the end of the m
 
 One tune plays at a time: starting another stops the first, and leaving the page stops it. Something that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
 
-The sound comes from meshseq's own reference player, which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
+The sound comes from meshseq's own reference player (meshseq 0.9: chords, swing and glide play as the tune was written), which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
 
 ## Channel keys
 
