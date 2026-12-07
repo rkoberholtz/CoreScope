@@ -66,8 +66,21 @@ Each packet type has a color and icon:
 | Trace | 🔍 | Pink |
 | Path | 🛤️ | Teal |
 
+## Media window
+
+Tick **Media** to open a panel of the pictures and tunes sent on the mesh, newest first (the last 20). Pictures are MCOimg drawings (`im:`, `im3:`, `im4:`); tunes are [meshseq](channels.md#tunes-meshseq) `sq1:` tunes, each with its own player.
+
+Tunes play by themselves, one after another, in the order they arrive, each once (a tune's loop setting is ignored here). Every send plays: two people sending the same tune play it twice, while the copies of one message heard by several observers play once. If you start a tune yourself, the queue waits for it to finish.
+
+- **Sound on / Sound off** in the panel's header turns playing on and off. Off stops the tune that is playing and drops the waiting ones; cards still appear.
+- Browsers only allow a page to make sound after a click. Ticking **Media** is that click. After a reload the panel opens with **Sound off**: click it to hear tunes again.
+- Every packet the page receives counts, including while the view is paused, the tab is in the background, or a filter (favorites, node, region, multibyte) hides the packet from the map. VCR replay stays silent.
+- The ✕ closes the panel and turns Media off. Leaving the Live page stops the tune.
+- Move the panel with its corner button or drag it, like the feed. Closed, it takes no corner.
+
 ## Controls
 
+- **Media** — opens the [media window](#media-window). Off by default; the choice is remembered.
 - **Favorites only** — show only packets from your claimed nodes
 - **Multibyte only** — show only multibyte (≥2-byte path-hash) packets and hide single-byte traffic. Single-byte path hashes collide heavily at scale, so their paths are unreliable; enable this for a cleaner, more trustworthy live picture. Off by default; the choice is remembered.
 - **Matrix mode** — visual effect overlay (just for fun)
