@@ -234,6 +234,39 @@
   pointer-events: none;
 }
 
+/* ---- Media window (live-media.js): pictures and tunes, newest first ---- */
+.live-media {
+  top: 64px;
+  left: 12px;
+  width: 320px;
+  max-height: calc(100vh - 200px);
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface-1) 95%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+  padding: 6px;
+}
+.live-media .panel-header { display: flex; align-items: center; gap: 6px; padding-right: 40px; } /* clear of the absolute close button */
+.live-media-title { font-weight: var(--fw-semibold); font-size: var(--fs-sm); margin-right: auto; }
+.live-media-sound {
+  font: inherit; font-size: var(--fs-sm); line-height: 1; cursor: pointer;
+  color: var(--text-muted); background: var(--bg-secondary);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px;
+}
+.live-media-sound[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-border); background: var(--accent-bg); }
+.live-media-sound:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.live-media .panel-content { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.live-media-empty { color: var(--text-muted); font-size: var(--fs-sm); padding: 8px 4px; }
+.live-media-card { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; background: var(--card-bg); }
+.live-media-meta { display: flex; gap: 6px; align-items: baseline; font-size: var(--fs-sm); color: var(--text-muted); margin-bottom: 4px; }
+.live-media-sender { color: var(--text); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-media-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.live-media-body { overflow-wrap: anywhere; min-width: 0; }
+.live-media-body canvas { max-width: 100%; height: auto; }
+
 /* ---- Feed ---- */
 .live-feed {
   bottom: 12px;
@@ -1398,6 +1431,13 @@ input.live-node-filter-input:focus {
 .live-overlay[data-position="tr"].hidden,
 .live-overlay[data-position="br"].hidden { transform: translateX(100%); }
 .live-overlay[data-position].hidden { opacity: 0; pointer-events: none; visibility: hidden; }
+/* The media window in a top corner sits below the Live header, whose height
+   changes as its toggles fold (live-media.js publishes --live-header-bottom). */
+.live-overlay.live-media[data-position="tl"],
+.live-overlay.live-media[data-position="tr"] {
+  top: calc(var(--live-header-bottom, 91px) + 8px);
+  max-height: calc(100% - var(--live-header-bottom, 91px) - var(--vcr-bar-height, 58px) - 24px);
+}
 
 /* Corner toggle button */
 .panel-corner-btn {

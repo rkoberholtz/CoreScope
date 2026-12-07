@@ -1,0 +1,352 @@
+/**
+ * Live page media window (public/live-media.js), in jsdom with the real
+ * meshseq.js and the real reference decoder; the sound is stubbed (SQ1.play
+ * returns an end 3 s after its start, and a fake clock moves time). MCOimg
+ * is a stand-in for public/mco-image.js (upstream PR #2557), which this
+ * branch doesn't carry: the window uses it only through detect,
+ * placeholderHtml and hydrate.
+ *
+ *   - which packets are media, and the card markup (escaped)
+ *   - off by default; one card per packet (its observations share a hash),
+ *     the same tune sent again is a new card and plays again
+ *   - tunes queue and play one after another, each once
+ *   - Sound off stops and clears; a tune the viewer plays by hand plays out
+ *   - a restored setting shows the panel but waits for a click for sound
+ *   - caps: 20 cards, 50 waiting tunes (oldest dropped)
+ */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.join(__dirname, '..', '..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const MESHSEQ = read('public/meshseq.js');
+const PLAYER = read('public/vendor/meshseq-fc4b2550/sq1-player.js');
+const SRC = read('public/live-media.js');
+const VECTORS = JSON.parse(read('test-fixtures/meshseq/test-vectors.json')).vectors;
+const tune = (name) => VECTORS.find((v) => v.name === name).text;
+const RINGTONE = tune('demo: ringtone');
+const LOOPED = tune('loop flag');
+
+let passed = 0;
+let failed = 0;
+const queue = [];
+function test(name, fn) { queue.push({ name, fn }); }
+
+const PANEL = '<label><input type="checkbox" id="liveMediaToggle"></label>' +
+  '<div class="live-overlay live-media hidden" id="liveMedia"><div class="panel-header">' +
+  '<button class="panel-corner-btn" data-panel="liveMedia"></button>' +
+  '<button class="feed-hide-btn" id="liveMediaClose"></button></div>' +
+  '<div class="panel-content"></div></div>';
+
+function page(opts) {
+  opts = opts || {};
+  const dom = new JSDOM('<!DOCTYPE html><body>' + PANEL + '</body>', { url: 'http://localhost/#/live', runScripts: 'outside-only' });
+  const w = dom.window;
+  const clock = { t: 0 };
+  const intervals = [];
+  const timeouts = [];
+  const calls = { play: [], stop: 0, unlock: 0, hydrate: [] };
+  w.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
+  w.clearInterval = (id) => { intervals[id - 1] = null; };
+  w.setTimeout = (fn) => { timeouts.push(fn); return timeouts.length; };
+  w.clearTimeout = (id) => { timeouts[id - 1] = null; };
+  w.AudioContext = opts.noAudio ? undefined : class {
+    constructor() { this.state = opts.suspended ? 'suspended' : 'running'; }
+    get currentTime() { return clock.t; }
+    resume() { calls.unlock++; this.state = 'running'; return Promise.resolve(); }
+  };
+  if (opts.stored) w.localStorage.setItem('live-media', 'true');
+  w.eval(PLAYER);
+  w.SQ1.output = () => ({});
+  w.SQ1.fit = () => Promise.resolve();
+  w.SQ1.play = (ac, song, out, when) => { calls.play.push(when); return (when || clock.t) + 3; };
+  w.SQ1.stop = () => { calls.stop++; };
+  w.eval(MESHSEQ);
+  if (!opts.noMco) {
+    w.CSMcoImage = {
+      detect: (t) => (/^im3?:[A-Za-z0-9]+$/.test(String(t).trim()) ? { format: 'im' } : null),
+      placeholderHtml: (t, e) => '<span class="mco-image" data-mco-state="pending">' + e(t) + '</span>',
+      hydrate: (el) => { calls.hydrate.push(el); return Promise.resolve(1); },
+    };
+  }
+  w.eval(SRC);
+  const LM = w.LiveMedia;
+  const doc = w.document;
+  const panel = doc.getElementById('liveMedia');
+  const toggle = doc.getElementById('liveMediaToggle');
+  LM.mount(panel, { toggle });
+  // Run the meshseq pass timer, as its setInterval would.
+  const tick = () => intervals.forEach((f) => f && f());
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const cards = () => Array.from(panel.querySelectorAll('.live-media-card'));
+  return { w, LM, MS: w.MeshSeq, doc, panel, toggle, clock, calls, tick, settle, cards, timeouts };
+}
+
+let n = 0;
+function pkt(text, opts) {
+  opts = opts || {};
+  return {
+    hash: opts.hash || ('h' + (++n)),
+    timestamp: '2026-12-07T21:30:05Z',
+    decoded: { header: { payloadTypeName: opts.type || 'GRP_TXT' },
+      payload: { text: (opts.sender ? opts.sender + ': ' : '') + text, sender: opts.sender, channel: opts.channel === undefined ? '#test' : opts.channel,
+        decryptionStatus: 'decrypted' } },
+  };
+}
+
+// Play the current tune to its end (a pass is 3 s).
+async function finishTune(s) {
+  s.clock.t += 3.5;
+  s.tick();
+  await s.settle();
+}
+
+console.log('\n=== Live media window ===');
+
+test('mediaOf: tunes and pictures, the sender prefix taken off; anything else is null', () => {
+  const s = page();
+  const m = s.LM._mediaOf(pkt('listen: ' + RINGTONE, { sender: 'Eve', hash: 'abc' }), s.MS, s.w.CSMcoImage);
+  assert.deepStrictEqual([m.hash, m.sender, m.channel, m.body, m.image], ['abc', 'Eve', '#test', 'listen: ' + RINGTONE, false]);
+  assert.deepStrictEqual(Array.from(m.tunes), [s.MS.detect(RINGTONE)]);
+  const img = s.LM._mediaOf(pkt('im:abc123', { sender: 'Zed', type: 'GRP_DATA' }), s.MS, s.w.CSMcoImage);
+  assert.ok(img.image && img.tunes.length === 0, JSON.stringify(img));
+  for (const p of [pkt('hello there', { sender: 'Eve' }), { decoded: { payload: { name: 'Repeater' } } },
+    { decoded: {} }, null, pkt('sq1:', { sender: 'Eve' })]) {
+    assert.strictEqual(s.LM._mediaOf(p, s.MS, s.w.CSMcoImage), null, JSON.stringify(p));
+  }
+  assert.strictEqual(s.LM._mediaOf(pkt('im:abc123'), s.MS, null), null, 'a picture without mco-image.js');
+});
+
+test('card markup escapes the sender, the channel and the text around a tune', () => {
+  const s = page();
+  const m = s.LM._mediaOf(pkt('<b>hi</b> ' + RINGTONE, { sender: 'Eve<img src=x>', channel: '#a"b' }), s.MS, null);
+  const h = s.LM._cardHtml(m, s.MS, null);
+  assert.ok(!/<img|<b>/.test(h), h);
+  assert.ok(h.includes('Eve&lt;img src=x&gt;') && h.includes('#a&quot;b') && h.includes('&lt;b&gt;hi&lt;/b&gt;'), h);
+  assert.ok(h.includes('class="sq1-player"'), 'no player: ' + h);
+});
+
+test('off by default: no panel, no cards, nothing plays', async () => {
+  const s = page();
+  assert.ok(s.panel.classList.contains('hidden') && !s.toggle.checked);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 0);
+  assert.strictEqual(s.calls.play.length, 0);
+});
+
+test('on: a tune gets a card and plays by itself; its other observations add nothing', async () => {
+  const s = page();
+  assert.strictEqual(await s.LM.setEnabled(true), true);
+  assert.ok(!s.panel.classList.contains('hidden') && s.toggle.checked);
+  assert.strictEqual(s.w.localStorage.getItem('live-media'), 'true');
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve', hash: 'same' }));
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve', hash: 'same' })); // another observer heard it
+  await s.settle();
+  assert.strictEqual(s.cards().length, 1);
+  assert.strictEqual(s.calls.play.length, 1, 'did not play once');
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE));
+  assert.strictEqual(s.cards()[0].querySelector('.sq1-player').classList.contains('sq1-playing'), true, 'card not shown playing');
+});
+
+test('tunes queue and play one after another, each once, and every send plays', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(LOOPED, { sender: 'Heidi' })); // has the loop flag: still once
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' })); // sent again: a new packet
+  await s.settle();
+  assert.strictEqual(s.cards().length, 3);
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(LOOPED), 'first in, first played');
+  assert.strictEqual(s.LM._state().queue.length, 2);
+  s.clock.t = 2.5; // within LOOP_AHEAD of the end: a looping tune would schedule again
+  s.tick();
+  assert.strictEqual(s.calls.play.length, 1, 'looped');
+  await finishTune(s);
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE), 'second did not start');
+  await finishTune(s);
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE), 'the resend did not play');
+  assert.strictEqual(s.calls.play.length, 3);
+  await finishTune(s);
+  assert.strictEqual(s.MS.playingKey(), null);
+  assert.strictEqual(s.LM._state().playing, null);
+});
+
+test('two tunes in one message both play, in order', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE + ' then ' + LOOPED, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 1);
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE));
+  await finishTune(s);
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(LOOPED));
+});
+
+test('Sound off stops the tune and drops the waiting ones; cards still come; Sound on plays new ones', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  s.LM.onPacket(pkt(LOOPED, { sender: 'Heidi' }));
+  await s.settle();
+  const btn = s.panel.querySelector('.live-media-sound');
+  assert.strictEqual(btn.getAttribute('aria-pressed'), 'true');
+  btn.click();
+  await s.settle();
+  assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+  assert.strictEqual(s.MS.playingKey(), null, 'still playing');
+  assert.strictEqual(s.LM._state().queue.length, 0);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 3);
+  assert.strictEqual(s.calls.play.length, 1, 'played with sound off');
+  btn.click();
+  await s.settle();
+  s.LM.onPacket(pkt(LOOPED, { sender: 'Heidi' }));
+  await s.settle();
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(LOOPED));
+});
+
+test('a tune the viewer plays by hand plays out before the queue goes on', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  await s.MS.toggle(s.MS.detect(LOOPED)); // the viewer clicks Play on another card
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(LOOPED), 'the queue cut off the viewer\'s tune');
+  s.timeouts.forEach((f, i) => { if (f) { s.timeouts[i] = null; f(); } }); // the retry: still busy
+  await s.settle();
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(LOOPED));
+  s.MS.stop();
+  s.timeouts.forEach((f, i) => { if (f) { s.timeouts[i] = null; f(); } });
+  await s.settle();
+  assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE), 'the queue did not go on');
+});
+
+test('a stored setting shows the panel; sound waits for a click on Sound', async () => {
+  const s = page({ stored: true, suspended: true });
+  assert.ok(!s.panel.classList.contains('hidden') && s.toggle.checked && s.LM.isEnabled());
+  const btn = s.panel.querySelector('.live-media-sound');
+  assert.strictEqual(btn.getAttribute('aria-pressed'), 'false');
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 1);
+  assert.strictEqual(s.calls.play.length, 0, 'played without a click');
+  btn.click();
+  await s.settle();
+  assert.strictEqual(s.calls.unlock, 1, 'Sound did not resume the AudioContext');
+  assert.strictEqual(btn.getAttribute('aria-pressed'), 'true');
+});
+
+test('without Web Audio the window still shows cards, and Sound stays off', async () => {
+  const s = page({ noAudio: true });
+  assert.strictEqual(await s.LM.setEnabled(true), false);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 1);
+  assert.strictEqual(s.panel.querySelector('.live-media-sound').getAttribute('aria-pressed'), 'false');
+});
+
+test('close: off, stored off, toggle unchecked, panel hidden, tune stopped', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  s.panel.querySelector('.feed-hide-btn').click();
+  await s.settle();
+  assert.ok(s.panel.classList.contains('hidden') && !s.toggle.checked && !s.LM.isEnabled());
+  assert.strictEqual(s.w.localStorage.getItem('live-media'), 'false');
+  assert.strictEqual(s.MS.playingKey(), null);
+});
+
+test('unmount (leaving Live) stops and forgets, and keeps the stored setting', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  s.LM.onPacket(pkt(LOOPED, { sender: 'Heidi' }));
+  await s.settle();
+  s.LM.unmount();
+  await s.settle();
+  assert.strictEqual(s.MS.playingKey(), null);
+  assert.deepStrictEqual(Array.from(s.LM._state().queue), []);
+  assert.strictEqual(s.w.localStorage.getItem('live-media'), 'true');
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  await s.settle();
+  assert.strictEqual(s.calls.play.length, 1, 'played after unmount');
+});
+
+test('a picture gets a card, drawn by mco-image.js', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt('im:abc123', { sender: 'Zed', type: 'GRP_DATA' }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, 1);
+  assert.strictEqual(s.calls.hydrate.length, 1);
+  assert.strictEqual(s.calls.hydrate[0], s.cards()[0]);
+  assert.ok(s.cards()[0].querySelector('.mco-image'), 'no placeholder');
+  assert.strictEqual(s.calls.play.length, 0);
+});
+
+test('caps: 20 cards, newest first; 50 waiting tunes, the oldest waiting dropped', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  for (let i = 0; i < 60; i++) s.LM.onPacket(pkt(RINGTONE, { sender: 'S' + i }));
+  await s.settle();
+  assert.strictEqual(s.cards().length, s.LM.MAX_CARDS);
+  assert.strictEqual(s.cards()[0].querySelector('.live-media-sender').textContent, 'S59');
+  const st = s.LM._state();
+  assert.strictEqual(st.queue.length, s.LM.MAX_QUEUE, 'queue not capped');
+});
+
+test('the panel follows the Live header\'s bottom, and stops when unmounted', () => {
+  const s = page();
+  const header = s.doc.createElement('div');
+  let h = 27;
+  Object.defineProperty(header, 'offsetTop', { get: () => 64 });
+  Object.defineProperty(header, 'offsetHeight', { get: () => h });
+  const observers = [];
+  s.w.ResizeObserver = class { constructor(fn) { this.fn = fn; this.on = true; observers.push(this); } observe() {} disconnect() { this.on = false; } };
+  s.LM.mount(s.panel, { toggle: s.toggle, header });
+  assert.strictEqual(s.panel.style.getPropertyValue('--live-header-bottom'), '91px');
+  h = 77; // the toggles unfolded
+  observers[0].fn();
+  assert.strictEqual(s.panel.style.getPropertyValue('--live-header-bottom'), '141px');
+  s.LM.unmount();
+  assert.strictEqual(observers[0].on, false, 'still observing after unmount');
+});
+
+test('dedupe remembers at most SEEN_MAX hashes', () => {
+  const s = page();
+  const seen = s.LM._seenSet(3);
+  ['a', 'b', 'c', 'd'].forEach((h) => assert.ok(seen.add(h)));
+  assert.strictEqual(seen.size(), 3);
+  assert.ok(seen.add('a'), 'the oldest was not forgotten');
+  assert.ok(!seen.add('d'));
+});
+
+test('perf: 20,000 ordinary packets through onPacket while on', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  const pkts = [];
+  for (let i = 0; i < 20000; i++) pkts.push(i % 2 ? pkt('hello number ' + i, { sender: 'Eve' }) : { hash: 'x' + i, decoded: { payload: { name: 'R' + i } } });
+  const t0 = process.hrtime.bigint();
+  for (const p of pkts) s.LM.onPacket(p);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  console.log('    20,000 packets: ' + ms.toFixed(1) + ' ms');
+  assert.ok(ms < 200 * (process.env.CI ? 4 : 1), ms + ' ms');
+  assert.strictEqual(s.cards().length, 0);
+});
+
+(async () => {
+  for (const t of queue) {
+    try { await t.fn(); passed++; console.log('  ✅ ' + t.name); }
+    catch (e) { failed++; console.log('  ❌ ' + t.name + ': ' + e.message); }
+  }
+  console.log('\n' + passed + ' passed, ' + failed + ' failed');
+  process.exit(failed ? 1 : 0);
+})();

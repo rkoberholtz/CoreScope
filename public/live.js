@@ -209,11 +209,11 @@
   };
 
   /* ---- Panel Corner Positioning (#608 M0) ---- */
-  var PANEL_DEFAULTS = { liveFeed: 'bl', liveLegend: 'br', liveNodeDetail: 'tr' };
+  var PANEL_DEFAULTS = { liveFeed: 'bl', liveLegend: 'br', liveNodeDetail: 'tr', liveMedia: 'tl' };
   var CORNER_CYCLE = ['tl', 'tr', 'br', 'bl'];
   var CORNER_ARROWS = { tl: '↘', tr: '↙', bl: '↗', br: '↖' };
   var CORNER_LABELS = { tl: 'top-left', tr: 'top-right', bl: 'bottom-left', br: 'bottom-right' };
-  var PANEL_NAMES = { liveFeed: 'Feed', liveLegend: 'Legend', liveNodeDetail: 'Node detail' };
+  var PANEL_NAMES = { liveFeed: 'Feed', liveLegend: 'Legend', liveNodeDetail: 'Node detail', liveMedia: 'Media' };
 
   function getPanelPositions() {
     var pos = {};
@@ -222,6 +222,34 @@
       catch (_) { pos[id] = PANEL_DEFAULTS[id]; }
     }
     return pos;
+  }
+
+  // Panels a toggle opens (the Media window). While closed they hold no
+  // corner, so the others move as they did before there were four panels.
+  var TOGGLED_PANELS = { liveMedia: true };
+
+  function panelOpen(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList && !el.classList.contains('hidden'));
+  }
+
+  // Corners held by panels: getPanelPositions() without closed toggled panels.
+  function heldPositions() {
+    var pos = getPanelPositions();
+    for (var id in TOGGLED_PANELS) {
+      if (!panelOpen(id)) delete pos[id];
+    }
+    return pos;
+  }
+
+  /** A toggled panel just opened: off a corner another panel holds, if it can. */
+  function placeOpenedPanel(panelId) {
+    var held = heldPositions();
+    var corner = getPanelPositions()[panelId];
+    var free = nextAvailableCorner(panelId, corner, held);
+    if (free === corner) return;
+    try { localStorage.setItem('panel-corner-' + panelId, free); } catch (_) { /* quota */ }
+    applyPanelPosition(panelId, free);
   }
 
   function nextAvailableCorner(panelId, desired, allPositions) {
@@ -234,7 +262,7 @@
       }
       if (!occupied) return candidate;
     }
-    return desired; // all occupied (impossible with 3 panels, 4 corners)
+    return desired; // all occupied: four panels open
   }
 
   function applyPanelPosition(id, corner) {
@@ -254,6 +282,10 @@
     for (var id in positions) {
       applyPanelPosition(id, positions[id]);
     }
+    // A toggled panel restored open keeps off another panel's corner.
+    for (var tid in TOGGLED_PANELS) {
+      if (panelOpen(tid)) placeOpenedPanel(tid);
+    }
     // Wire up click handlers on corner buttons
     var btns = document.querySelectorAll('.panel-corner-btn[data-panel]');
     for (var i = 0; i < btns.length; i++) {
@@ -269,7 +301,7 @@
     var positions = getPanelPositions();
     var current = positions[panelId];
     var nextIdx = (CORNER_CYCLE.indexOf(current) + 1) % 4;
-    var next = nextAvailableCorner(panelId, CORNER_CYCLE[nextIdx], positions);
+    var next = nextAvailableCorner(panelId, CORNER_CYCLE[nextIdx], heldPositions());
     try { localStorage.setItem('panel-corner-' + panelId, next); } catch (_) { /* quota */ }
     // #1567: corner button must clear any prior free-form drag state, or
     // the inline top/left from drag-manager.js wins the cascade over the
@@ -302,7 +334,7 @@
     window._panelCorner = {
       PANEL_DEFAULTS: PANEL_DEFAULTS, CORNER_CYCLE: CORNER_CYCLE,
       getPanelPositions: getPanelPositions, nextAvailableCorner: nextAvailableCorner,
-      applyPanelPosition: applyPanelPosition, onCornerClick: onCornerClick,
+      applyPanelPosition: applyPanelPosition, onCornerClick: onCornerClick, placeOpenedPanel: placeOpenedPanel, initPanelPositions: initPanelPositions,
       resetPanelPositions: resetPanelPositions
     };
   }
@@ -1222,6 +1254,17 @@
       el.checked = t.restore();
       el.addEventListener('change', (e) => t.onChange(e.target.checked));
     }
+    // Media window (live-media.js): its toggle's click is what lets tunes play.
+    if (window.LiveMedia) {
+      const mediaToggle = document.getElementById('liveMediaToggle');
+      window.LiveMedia.mount(document.getElementById('liveMedia'), { toggle: mediaToggle, header: document.getElementById('liveHeader') });
+      if (mediaToggle) {
+        mediaToggle.addEventListener('change', (e) => {
+          window.LiveMedia.setEnabled(e.target.checked);
+          if (e.target.checked) placeOpenedPanel('liveMedia');
+        });
+      }
+    }
     // The matrix<->heat interlock applies from the first paint too: with matrix
     // stored ON the heat box would otherwise render checked and enabled until
     // applyLiveControlEffects() runs after the awaits. Safe before the map
@@ -1310,6 +1353,8 @@
             <label><input type="checkbox" id="liveMultibyteToggle" aria-describedby="multibyteDesc"> Multibyte only</label>
             <span id="multibyteDesc" class="sr-only">Show only multibyte (≥2-byte path-hash) packets; hide unreliable single-byte traffic</span>
             <label id="liveGeoFilterLabel" style="display:none"><input type="checkbox" id="liveGeoFilterToggle"> Mesh live area</label>
+            <label><input type="checkbox" id="liveMediaToggle" aria-describedby="mediaDesc"> <svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-monitor"/></svg> Media</label>
+            <span id="mediaDesc" class="sr-only">Show pictures and tunes sent on the mesh; tunes play by themselves, one after another</span>
             </div>
             <div class="live-toggles">
               <div class="live-node-filter-wrap" style="position:relative">
@@ -1339,6 +1384,14 @@
           <div class="panel-content" aria-live="polite" aria-relevant="additions" role="log">
             <div class="live-feed-empty" aria-hidden="true">Waiting for packets…</div>
           </div>
+        </div>
+        <div class="live-overlay live-media hidden" id="liveMedia" role="region" aria-label="Media">
+          <div class="panel-header">
+            <button class="panel-corner-btn" data-panel="liveMedia" title="Move panel to next corner" aria-label="Move panel to next corner">◫</button>
+            <span class="live-media-title">Media</span>
+            <button class="feed-hide-btn" id="liveMediaClose" title="Close media" aria-label="Close media"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-x"/></svg></button>
+          </div>
+          <div class="panel-content" aria-live="polite" aria-relevant="additions"></div>
         </div>
         <button class="feed-show-btn hidden" id="feedShowBtn" title="Show feed" aria-label="Show feed"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-clipboard-text"/></svg></button>
         <div id="nodeDetailBackdrop" class="node-detail-backdrop"></div>
@@ -2199,7 +2252,7 @@
       // #1619: expose so the feed-detail-card popup (constructed in a
       // different scope) can register itself as draggable.
       window._liveDragMgr = dragMgr;
-      var dragPanels = ['liveFeed', 'liveLegend', 'liveNodeDetail'];
+      var dragPanels = ['liveFeed', 'liveLegend', 'liveNodeDetail', 'liveMedia'];
       for (var di = 0; di < dragPanels.length; di++) {
         dragMgr.register(document.getElementById(dragPanels[di]));
       }
@@ -3313,7 +3366,12 @@
     // idempotent in the same way and always binds the current page.
     if (wsHandler) offWS(wsHandler);
     wsHandler = (msg) => {
-      if (msg && msg.type === 'packet') bufferPacket(msg.data);
+      if (msg && msg.type === 'packet') {
+        // Every packet sent, before Live's filters, pause and hidden-tab skips:
+        // a tune plays each time it is sent (live-media.js).
+        if (window.LiveMedia) window.LiveMedia.onPacket(msg.data);
+        bufferPacket(msg.data);
+      }
     };
     onWS(wsHandler);
   }
@@ -4627,6 +4685,7 @@
     if (_liveAutoTiles) { _liveAutoTiles.destroy(); _liveAutoTiles = null; }
     if (map) { window.MC_safeRemoveMap(map); map = null; }
     if (_resizeCleanup) { _resizeCleanup(); _resizeCleanup = null; }
+    if (window.LiveMedia) window.LiveMedia.unmount(); // stop and drop the media queue
     if (_vcrHeightCleanup) { try { _vcrHeightCleanup(); } catch (_) {} _vcrHeightCleanup = null; }
     // Restore #app height to CSS default
     const appEl = document.getElementById('app');

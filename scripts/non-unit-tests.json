@@ -4,6 +4,7 @@
     "files": [
       "tests/e2e/test-1110-live-filter.js",
       "tests/e2e/test-meshseq-e2e.js",
+      "tests/e2e/test-live-media-e2e.js",
       "tests/e2e/test-a11y-axe-1668.js",
       "tests/e2e/test-analytics-direct-snr-e2e.js",
       "tests/e2e/test-analytics-fluid-charts.js",
