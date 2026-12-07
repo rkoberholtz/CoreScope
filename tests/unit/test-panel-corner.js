@@ -292,6 +292,76 @@ test('collision avoidance: skips occupied corner', () => {
   assert.strictEqual(ctx._storage['panel-corner-liveLegend'], 'tl');
 });
 
+// --- the Media window (live-media.js): a panel a toggle opens ---
+console.log('\nMedia panel:');
+
+function mediaEl(ctx, open) {
+  const el = ctx._addElement('liveMedia');
+  el.classList = { contains: (c) => c === 'hidden' && !open };
+  return el;
+}
+
+test('closed, Media holds no corner: the feed still moves to top-left', () => {
+  const ctx = createContext();
+  const el = ctx._addElement('liveFeed');
+  el._addBtn('liveFeed');
+  ctx._addElement('liveLegend');
+  ctx._addElement('liveNodeDetail');
+  mediaEl(ctx, false);
+  const pc = loadLiveModule(ctx);
+  assert.strictEqual(pc.PANEL_DEFAULTS.liveMedia, 'tl');
+  pc.onCornerClick('liveFeed');
+  assert.strictEqual(ctx._storage['panel-corner-liveFeed'], 'tl');
+});
+
+test('open, Media holds its corner: the feed does not move onto it', () => {
+  const ctx = createContext();
+  const el = ctx._addElement('liveFeed');
+  el._addBtn('liveFeed');
+  ctx._addElement('liveLegend');
+  ctx._addElement('liveNodeDetail');
+  mediaEl(ctx, true);
+  const pc = loadLiveModule(ctx);
+  pc.onCornerClick('liveFeed'); // tl, tr, br all taken: stays
+  assert.strictEqual(ctx._storage['panel-corner-liveFeed'], 'bl');
+});
+
+test('opening Media onto a taken corner moves it to a free one', () => {
+  const ctx = createContext();
+  ctx._addElement('liveFeed');
+  ctx._addElement('liveLegend');
+  ctx._addElement('liveNodeDetail');
+  const media = mediaEl(ctx, true);
+  ctx._storage['panel-corner-liveFeed'] = 'tl'; // the viewer moved the feed there
+  const pc = loadLiveModule(ctx);
+  pc.placeOpenedPanel('liveMedia');
+  assert.strictEqual(ctx._storage['panel-corner-liveMedia'], 'bl');
+  assert.strictEqual(media._attrs['data-position'], 'bl');
+});
+
+test('opening Media onto its free corner leaves it there', () => {
+  const ctx = createContext();
+  ctx._addElement('liveFeed');
+  ctx._addElement('liveLegend');
+  ctx._addElement('liveNodeDetail');
+  mediaEl(ctx, true);
+  const pc = loadLiveModule(ctx);
+  pc.placeOpenedPanel('liveMedia');
+  assert.strictEqual(ctx._storage['panel-corner-liveMedia'], undefined, 'stored a corner it already had');
+});
+
+test('a Media panel restored open keeps off the feed\'s corner at load', () => {
+  const ctx = createContext();
+  ctx._addElement('liveFeed');
+  ctx._addElement('liveLegend');
+  ctx._addElement('liveNodeDetail');
+  const media = mediaEl(ctx, true);
+  ctx._storage['panel-corner-liveFeed'] = 'tl';
+  const pc = loadLiveModule(ctx);
+  pc.initPanelPositions();
+  assert.strictEqual(media._attrs['data-position'], 'bl');
+});
+
 // --- resetPanelPositions ---
 console.log('\nresetPanelPositions:');
 
