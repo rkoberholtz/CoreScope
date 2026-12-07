@@ -21,7 +21,7 @@ const assert = require('assert');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'meshseq.js'), 'utf8');
-const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-d87f75d7', 'sq1-player.js'), 'utf8');
+const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-fc4b2550', 'sq1-player.js'), 'utf8');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, 'test-fixtures', 'meshseq', 'test-vectors.json'), 'utf8')).vectors;
 
 let passed = 0, failed = 0;
@@ -44,6 +44,7 @@ function sandbox(extra) {
   }
   const ctx = {
     console, Map, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite,
+    TextDecoder, TextEncoder, // the player decodes a tune's message (meshseq 0.9, type 7) with these
     AudioContext: FakeAudioContext,
     setTimeout: () => 0,
     setInterval: (fn) => { intervals.push(fn); return intervals.length; },
@@ -240,7 +241,7 @@ test('sq1:hello inside a sentence, or no sq1: at all, stays text', () => {
 });
 
 test('before the player loads: a loading player that keeps the raw text', () => {
-  const ctx = { console, Map, Set, Promise, Math, Number, String, Array, Object };
+  const ctx = { console, Map, Promise, Math, Number, String, Array, Object };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
@@ -262,7 +263,7 @@ test('once the player loads, a tune that does not decode becomes its raw text ag
     createElement: () => ({ textContent: '' }),
     addEventListener() {},
   };
-  const ctx = { console, Map, Set, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite, document, setTimeout: () => 0 };
+  const ctx = { console, Map, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite, document, setTimeout: () => 0 };
   ctx.window = ctx;
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -351,6 +352,23 @@ test('without the player loaded: the player shows loading, disabled', () => {
     tick();
     assert.strictEqual(s.MS.playingKey(), null, 'kept playing past its end without Loop');
     assert.strictEqual(s.calls.play.length, 2);
+  });
+
+  atest('Loop schedules the next pass 2 s ahead, so the player can render its opening (meshseq 0.8.1)', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    s.MS.html(key);
+    s.MS.setLoop(key, true);
+    await s.MS.toggle(key);
+    const tick = s.intervals[0];
+    s.clock.t = 0.9; // the first pass ends at 3
+    tick();
+    assert.strictEqual(s.calls.play.length, 1, 'scheduled more than 2 s ahead');
+    s.clock.t = 1.1;
+    tick();
+    assert.deepStrictEqual(s.calls.play.map((p) => p.when), [undefined, 3], 'not scheduled 2 s ahead');
+    tick();
+    assert.strictEqual(s.calls.play.length, 2, 'scheduled the same pass twice');
   });
 
   atest('a stop before the first pass is scheduled never starts it', async () => {

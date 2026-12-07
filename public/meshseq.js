@@ -32,8 +32,11 @@
   var MAX_SCAN = MAX_LEN * 8; // longer messages are not scanned
   var MAX_TUNES = 4;
   var CACHE_MAX = 64;
-  var VENDOR_DIR = 'vendor/meshseq-d87f75d7/';
+  var VENDOR_DIR = 'vendor/meshseq-fc4b2550/';
   var PLAYER_FILE = 'sq1-player.js';
+  // Seconds before a pass ends that the next one is scheduled: the player renders
+  // a pass ahead of time and needs about this long (meshseq README, 0.8.1).
+  var LOOP_AHEAD = 2;
   // Phosphor icons (no emoji: tests/unit/test-issue-1648-m6-final-sweep.js).
   function icon(name) {
     return '<svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#' + name + '"/></svg>';
@@ -374,7 +377,7 @@
       var end = SQ1.play(ac, d.song, out);
       mine.timer = setInterval(function () {
         if (active !== mine) return;
-        if (ac.currentTime > end - 0.5 && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
+        if (ac.currentTime > end - LOOP_AHEAD && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
         else if (ac.currentTime >= end) stop();
       }, 100);
       return true;

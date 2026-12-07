@@ -96,7 +96,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const eve = await playerOf('Eve');
     assert(eve.textShown === false && eve.textExpanded === 'false', JSON.stringify(eve));
     assert(eve.code === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', eve.code);
-    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-d87f75d7/sq1-player.js"]').length);
+    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-fc4b2550/sq1-player.js"]').length);
     assert(n === 1, 'player script tags: ' + n);
   });
 
