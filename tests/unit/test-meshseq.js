@@ -418,6 +418,67 @@ test('without the player loaded: the player shows loading, disabled', () => {
     assert.strictEqual(s.calls.play.length, 2, 'scheduled the same pass twice');
   });
 
+  atest('playOnce plays a tune once, even with Loop on, and resolves "ended" at its end', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    s.MS.html(key);
+    s.MS.setLoop(key, true);
+    let result = null;
+    const p = s.MS.playOnce(key).then((r) => { result = r; });
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(s.MS.playingKey(), key, 'not playing');
+    const tick = s.intervals[0];
+    s.clock.t = 2.5;
+    tick();
+    assert.strictEqual(s.calls.play.length, 1, 'looped a playOnce tune');
+    s.clock.t = 3.1;
+    tick();
+    await p;
+    assert.strictEqual(result, 'ended');
+    assert.strictEqual(s.MS.playingKey(), null);
+  });
+
+  atest('playOnce resolves "stopped" on Stop, on another tune, and on navigation', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    const other = s.MS.detect(TUNES.find((v) => v.name === 'loop flag').text);
+    const settle = () => new Promise((r) => setImmediate(r));
+    let p = s.MS.playOnce(key);
+    await settle();
+    s.MS.stop();
+    assert.strictEqual(await p, 'stopped');
+    p = s.MS.playOnce(key);
+    await settle();
+    await s.MS.toggle(other);
+    assert.strictEqual(await p, 'stopped');
+    p = s.MS.playOnce(key);
+    await settle();
+    s.fire('hashchange');
+    assert.strictEqual(await p, 'stopped');
+  });
+
+  atest('playOnce of a tune that does not decode resolves false and plays nothing', async () => {
+    const s = sandbox();
+    assert.strictEqual(await s.MS.playOnce('sq1:helloworld'), false);
+    assert.strictEqual(s.calls.play.length, 0);
+  });
+
+  atest('unlock makes and resumes the AudioContext (from a click, for autoplay later)', async () => {
+    let made = 0;
+    let resumed = 0;
+    class AC {
+      constructor() { made++; this.state = 'suspended'; }
+      resume() { resumed++; this.state = 'running'; return Promise.resolve(); }
+    }
+    const s = sandbox({ AudioContext: AC });
+    assert.strictEqual(await s.MS.unlock(), true);
+    assert.strictEqual(await s.MS.unlock(), true);
+    assert.strictEqual(made, 1, 'one AudioContext');
+    assert.strictEqual(resumed, 1, 'resumed only while suspended');
+    const none = sandbox({ AudioContext: undefined });
+    assert.strictEqual(await none.MS.unlock(), false);
+  });
+
   atest('a stop before the first pass is scheduled never starts it', async () => {
     const s = sandbox();
     const key = s.MS.detect(RINGTONE);

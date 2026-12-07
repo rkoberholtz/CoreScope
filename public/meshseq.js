@@ -368,7 +368,7 @@
 
   // ── playback ──────────────────────────────────────────────────────────────
   var ctx = null;    // one AudioContext, made on the first click
-  var active = null; // { key, out, timer }
+  var active = null; // { key, out, timer, once, onEnd }
 
   function audioContext() {
     if (ctx) return ctx;
@@ -378,18 +378,32 @@
     return ctx;
   }
 
-  function stop() {
+  // Make or resume the AudioContext. Call it from a click: a page may start
+  // sound later on its own (Live's media window) only once this has run.
+  function unlock() {
+    var ac = audioContext();
+    if (!ac) return Promise.resolve(false);
+    var resumed = ac.state === 'suspended' && ac.resume ? ac.resume() : null;
+    return Promise.resolve(resumed).then(function () { return true; }, function () { return false; });
+  }
+
+  function stop() { finish('stopped'); }
+
+  // End the active tune; a playOnce caller hears why ('ended' or 'stopped').
+  function finish(why) {
     if (!active) return;
     var a = active;
     active = null;
     if (a.timer) clearInterval(a.timer);
     try { root.SQ1.stop(a.out); } catch (_) {}
     paint();
+    if (a.onEnd) a.onEnd(why);
   }
 
   // Start key from its first note; called from a click (the AudioContext must
   // be made or resumed inside one). Resolves when the first pass is scheduled.
-  function play(key) {
+  function play(key, opts) {
+    opts = opts || {};
     var d = decoded(key);
     var SQ1 = root.SQ1;
     if (!d || d.error || !SQ1) return Promise.resolve(false);
@@ -398,7 +412,7 @@
     if (!ac) return Promise.resolve(false);
     var resumed = ac.state === 'suspended' && ac.resume ? ac.resume() : Promise.resolve();
     var out = SQ1.output(ac);
-    var mine = { key: key, out: out, timer: null };
+    var mine = { key: key, out: out, timer: null, once: !!opts.once, onEnd: opts.onEnd || null };
     active = mine;
     paint();
     return Promise.resolve(resumed).then(function () {
@@ -408,10 +422,24 @@
       var end = SQ1.play(ac, d.song, out);
       mine.timer = setInterval(function () {
         if (active !== mine) return;
-        if (ac.currentTime > end - LOOP_AHEAD && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
-        else if (ac.currentTime >= end) stop();
+        if (!mine.once && ac.currentTime > end - LOOP_AHEAD && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
+        else if (ac.currentTime >= end) finish('ended');
       }, 100);
       return true;
+    });
+  }
+
+  /**
+   * Play key once, whatever its Loop setting. Resolves 'ended' when it has
+   * played through, 'stopped' when Stop, another tune or navigation ends it
+   * first, and false when it can't play (doesn't decode, no player loaded, no
+   * Web Audio). For pages that play tunes one after another.
+   */
+  function playOnce(key) {
+    return new Promise(function (resolve) {
+      play(key, { once: true, onEnd: resolve }).then(function (started) {
+        if (!started) resolve(false); // no-op when onEnd already said 'stopped'
+      });
     });
   }
 
@@ -496,6 +524,8 @@
     drawDetail: drawDetail,
     load: load,
     play: play,
+    playOnce: playOnce,
+    unlock: unlock,
     stop: stop,
     toggle: toggle,
     setLoop: setLoop,
