@@ -120,7 +120,10 @@ test('every vector decodes through the module to its tempo and length', () => {
     assert.strictEqual(info.bpm, v.expect.bpm, v.name + ' bpm');
     assert.ok(h.includes(info.bpm + ' bpm'), v.name + ': ' + h);
     assert.strictEqual(info.loop, !!v.expect.loop, v.name + ' loop');
-    assert.strictEqual(info.voices, v.expect.voices.filter((x) => x.notes.length).length, v.name + ' voices');
+    // A voice group (extension 6, a chord lane) is one voice to the listener.
+    const grouped = (v.expect.groups || []).reduce((n, g) => n + g.length - 1, 0);
+    assert.strictEqual(info.voices, v.expect.voices.filter((x) => x.notes.length).length - grouped, v.name + ' voices');
+    assert.strictEqual(info.message, v.expect.message || '', v.name + ' message');
     assert.strictEqual(info.drums, !!(v.expect.drums && JSON.stringify(v.expect.drums).match(/\d/)), v.name + ' drums');
   }
 });
@@ -151,6 +154,27 @@ test('the markup escapes the text', () => {
   const code = h.slice(h.indexOf('<code class="sq1-code">') + 23, h.indexOf('</code>'));
   assert.ok(!/[<>"]/.test(code) && !/&(?!amp;|lt;|gt;|quot;|#39;)/.test(code), code);
   assert.strictEqual(code.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'), SQ1.cleanText(t));
+});
+
+test('a chord group counts as one voice (meshseq 0.9, extension 6)', () => {
+  const { MS } = sandbox();
+  const v = TUNES.find((x) => x.name === 'extension 6: voice groups');
+  const h = MS.html(v.text);
+  assert.ok(/ · 3 voices( · drums)?</.test(h), '6 voices, 4 of them one chord part: ' + h);
+});
+
+test('a tune\'s message shows under it as plain text; none, an empty hidden line (meshseq 0.9, extension 7)', () => {
+  const { MS, SQ1 } = sandbox();
+  const v = TUNES.find((x) => x.name === 'extension 7: message');
+  const h = MS.html(v.text);
+  assert.ok(h.includes('<div class="sq1-message" dir="auto">happy birthday · bob 🎂</div>'), h);
+  assert.ok(MS.html(RINGTONE).includes('<div class="sq1-message" dir="auto" hidden></div>'), MS.html(RINGTONE));
+  const song = SQ1.decodeText(RINGTONE);
+  song.message = '<img src=x onerror=1>&"\'';
+  const hostile = SQ1.encodeText(song);
+  const hh = MS.html(hostile);
+  assert.ok(hh.includes('>&lt;img src=x onerror=1&gt;&amp;&quot;&#39;</div>'), hh);
+  assert.ok(!hh.includes('<img'), 'markup from the message: ' + hh);
 });
 
 test('the text is hidden behind Text; opening it survives a redraw, navigation closes it', () => {
@@ -272,6 +296,29 @@ test('once the player loads, a tune that does not decode becomes its raw text ag
   ctx.MeshSeq.setLoop('anything', true); // any state change repaints
   assert.strictEqual(replaced.length, 1, 'not swapped');
   assert.strictEqual(replaced[0].textContent, 'sq1:hello\u201cworld', 'not the raw text');
+});
+
+test('once the player loads, a drawn player fills in its message', () => {
+  const text = TUNES.find((x) => x.name === 'extension 7: message').text;
+  const msg = { textContent: '', hidden: true };
+  const el = {
+    attrs: { 'data-sq1': text, 'data-sq1-raw': text },
+    getAttribute(k) { return this.attrs[k] || null; },
+    classList: { toggle() {} },
+    querySelector: (sel) => (sel === '.sq1-message' ? msg : null),
+  };
+  const document = { querySelectorAll: () => [el], addEventListener() {} };
+  const ctx = { console, Map, Promise, Math, Number, String, Array, Object, JSON, Error, Uint8Array, isFinite,
+    TextDecoder, TextEncoder, document, setTimeout: () => 0 };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(SRC, ctx);
+  assert.ok(ctx.MeshSeq.html(text).includes('<div class="sq1-message" dir="auto" hidden></div>'), 'loading: no empty line');
+  vm.runInContext(PLAYER, ctx); // the player arrives after the first draw
+  ctx.MeshSeq.setLoop('anything', true); // any state change repaints
+  assert.strictEqual(msg.textContent, 'happy birthday · bob 🎂');
+  assert.strictEqual(msg.hidden, false);
 });
 
 test('detailHtml: "Sender:" and the player for a channel message, null otherwise', () => {

@@ -129,16 +129,33 @@
     return value;
   }
 
-  /** What the player shows: length, tempo, voices, drums, whether it loops. */
+  /**
+   * What the player shows: length, tempo, voices, drums, whether it loops, and
+   * the tune's message (meshseq extension 7; '' without one).
+   */
   function infoOf(SQ1, song) {
     var steps = SQ1.songLength(song);
     var spq = Number(song.spq) || 4;
     var bpm = Number(song.bpm) || 120;
-    var voices = (song.parts || []).filter(function (p) { return p.notes && p.notes.length; }).length;
     // Any hit in the running order: the main pattern can be empty while the
     // arrangement's other patterns play.
     var drums = !!song.drums && SQ1.drumEvents(song, steps).length > 0;
-    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voices, drums: drums, loop: !!song.loop };
+    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voiceCount(song), drums: drums, loop: !!song.loop,
+      message: song.message ? String(song.message) : '' };
+  }
+
+  // Voices with notes, a voice group (extension 6: one chord part, the editor's
+  // chord lane) counting once, as the player's mix counts it (SQ1.mixOf).
+  function voiceCount(song) {
+    var parts = song.parts || [];
+    var has = function (k) { return !!(parts[k] && parts[k].notes && parts[k].notes.length); };
+    var n = 0;
+    for (var k = 0; k < parts.length; k++) if (has(k)) n++;
+    (song.groups || []).forEach(function (ks) {
+      var on = ks.filter(has).length;
+      if (on > 1) n -= on - 1;
+    });
+    return n;
   }
 
   /** Cached decode; null while the player isn't loaded. */
@@ -221,11 +238,20 @@
         '<button type="button" class="sq1-btn sq1-text-btn" data-sq1-action="text" aria-expanded="' + open + '"' +
           ' title="Show the sq1: text, to copy and send it again">Text</button>' +
       '</div>' +
+      messageHtml(d) +
       '<div class="sq1-text"' + (open ? '' : ' hidden') + '>' +
         '<code class="sq1-code">' + esc(key) + '</code>' +
         '<button type="button" class="sq1-btn sq1-copy" data-sq1-action="copy">Copy</button>' +
       '</div>' +
       '</div>';
+  }
+
+  // The tune's message line: plain text (the player has cleaned it of line
+  // breaks, control characters and direction overrides). Always drawn, hidden
+  // while empty, so paint() can fill it once the player loads.
+  function messageHtml(d) {
+    var m = d && d.info ? d.info.message : '';
+    return '<div class="sq1-message" dir="auto"' + (m ? '' : ' hidden') + '>' + esc(m) + '</div>';
   }
 
   /**
@@ -302,6 +328,11 @@
         loopBtn.setAttribute('aria-pressed', String(loopOn(key)));
       }
       if (info && d) info.textContent = infoText(d.info);
+      var msg = el.querySelector('.sq1-message');
+      if (msg && d) {
+        msg.textContent = d.info.message;
+        msg.hidden = !d.info.message;
+      }
       var open = textOpen.has(key);
       var textBtn = el.querySelector('.sq1-text-btn');
       var textBox = el.querySelector('.sq1-text');
