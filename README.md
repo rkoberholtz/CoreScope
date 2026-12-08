@@ -68,7 +68,8 @@ What the fork adds:
 - **Live media window**, fork-only (branch: `feat/live-media`): a **Media** toggle
   on the Live page opens a panel of the pictures (MCOimg) and meshseq tunes sent
   on the mesh, newest first. Tunes play by themselves, one after another, every
-  time one is sent; **Sound on/off** in the panel stops them. Browsers need a
+  time one is sent, and the Audio toggle's packet sounds fade out while one
+  plays; **Sound on/off** in the panel stops them. Browsers need a
   click before sound, so after a reload the panel waits for one. Built on
   `feat/meshseq`; pictures need the MCOimg feature above. See
   [Media window](docs/user-guide/live.md#media-window).
