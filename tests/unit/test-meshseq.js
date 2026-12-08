@@ -21,7 +21,7 @@ const assert = require('assert');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'meshseq.js'), 'utf8');
-const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-fc4b2550', 'sq1-player.js'), 'utf8');
+const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-fbcbe3b8', 'sq1-player.js'), 'utf8');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, 'test-fixtures', 'meshseq', 'test-vectors.json'), 'utf8')).vectors;
 
 let passed = 0, failed = 0;
