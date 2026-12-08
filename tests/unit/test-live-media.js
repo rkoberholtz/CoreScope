@@ -129,7 +129,7 @@ function page(opts) {
   const clock = { t: 0 };
   const intervals = [];
   const timeouts = [];
-  const calls = { play: [], stop: 0, unlock: 0, hydrate: [] };
+  const calls = { play: [], stop: 0, unlock: 0, hydrate: [], duck: [] };
   const store = {};
   const doc = {
     createElement: (t) => new El(t),
@@ -171,6 +171,10 @@ function page(opts) {
       hydrate: (el) => { calls.hydrate.push(el); return Promise.resolve(1); },
     };
   }
+  if (opts.audio) {
+    let ducked = false;
+    w.MeshAudio = { setDucked: (on) => { calls.duck.push(on); ducked = on; }, isDucked: () => ducked };
+  }
   vm.runInContext(SRC, w);
   const LM = w.LiveMedia;
   LM.mount(panel, { toggle });
@@ -179,7 +183,9 @@ function page(opts) {
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
   const list = panel.querySelector('.panel-content');
   const cards = () => list.children.filter((c) => c.classList.contains('live-media-card'));
-  return { w, LM, MS: w.MeshSeq, doc, panel, toggle, clock, calls, tick, settle, cards, timeouts };
+  const runTimeouts = () => timeouts.forEach((f, i) => { if (f) { timeouts[i] = null; f(); } });
+  const ducked = () => !!(w.MeshAudio && w.MeshAudio.isDucked());
+  return { w, LM, MS: w.MeshSeq, doc, panel, toggle, clock, calls, tick, settle, cards, timeouts, runTimeouts, ducked };
 }
 
 let n = 0;
@@ -375,6 +381,50 @@ test('unmount (leaving Live) stops and forgets, and keeps the stored setting', a
   s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
   await s.settle();
   assert.strictEqual(s.calls.play.length, 1, 'played after unmount');
+});
+
+test('packet sounds fade out while tunes play, stay out between queued tunes, come back 1.5 s after the last', async () => {
+  const s = page({ audio: true });
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+  s.LM.onPacket(pkt(LOOPED, { sender: 'Heidi' }));
+  await s.settle();
+  assert.ok(s.ducked(), 'not ducked while a tune plays');
+  await finishTune(s); // the second tune starts within the release window
+  assert.ok(s.ducked() && !s.calls.duck.includes(false), 'came back up between queued tunes: ' + s.calls.duck);
+  await finishTune(s);
+  assert.ok(s.ducked(), 'came back up at once, not after 1.5 s');
+  s.runTimeouts();
+  assert.ok(!s.ducked(), 'still ducked after the release');
+});
+
+test('a tune played by hand on a card also quiets the packet sounds', async () => {
+  const s = page({ audio: true });
+  await s.LM.setEnabled(true);
+  await s.MS.toggle(s.MS.detect(RINGTONE));
+  assert.ok(s.ducked());
+});
+
+test('Sound off, close and leaving Live bring packet sounds back at once', async () => {
+  for (const how of ['sound', 'close', 'unmount']) {
+    const s = page({ audio: true });
+    await s.LM.setEnabled(true);
+    s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve' }));
+    await s.settle();
+    assert.ok(s.ducked(), how + ': not ducked');
+    if (how === 'sound') s.panel.querySelector('.live-media-sound').click();
+    else if (how === 'close') s.panel.querySelector('.feed-hide-btn').click();
+    else s.LM.unmount();
+    await s.settle();
+    assert.ok(!s.ducked(), how + ': still ducked');
+  }
+});
+
+test('after unmount, tunes no longer touch the packet sounds', async () => {
+  const s = page({ audio: true });
+  s.LM.unmount();
+  await s.MS.toggle(s.MS.detect(RINGTONE));
+  assert.ok(!s.ducked(), 'a listener outlived the page');
 });
 
 test('a picture gets a card, drawn by mco-image.js', async () => {

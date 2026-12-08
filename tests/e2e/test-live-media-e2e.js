@@ -50,6 +50,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     const msg = { type: 'packet', data: {
       hash, timestamp: now, first_seen: now, observation_count: 1, path_json: '[]', payload_type: 5, route_type: 1,
+      raw_hex: '1500' + Array.from(hash).map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(''),
       decoded: { header: { payloadTypeName: 'GRP_TXT' },
         payload: { type: 'CHAN', channel: '#media-e2e', decryptionStatus: 'decrypted', text: sender + ': ' + body, sender } },
     } };
@@ -142,6 +143,32 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(s.cards.length === 5 && s.passes === before && s.playing === null, JSON.stringify(s));
     await page.click('#liveMedia .live-media-sound');
     await page.waitForFunction(() => document.querySelector('#liveMedia .live-media-sound[aria-pressed="true"]'));
+  });
+
+  await step('packet sounds (Audio) fade out while a tune plays and come back 1.5 s after it', async () => {
+    await page.click('#liveAudioToggle');
+    await page.waitForFunction(() => window.MeshAudio.isEnabled() && window.MeshAudio.getVoiceName());
+    await page.evaluate(() => {
+      window.__notes = 0;
+      const v = window._meshAudioVoices[window.MeshAudio.getVoiceName()];
+      const p = v.play;
+      v.play = function () { window.__notes++; return p.apply(this, arguments); };
+    });
+    await send('Dave', 'plain traffic before the tune');
+    await page.waitForFunction(() => window.__notes > 0, null, { timeout: 5000 }); // the packet path sounds
+    await send('Eve', RINGTONE);
+    await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
+    assert(await page.evaluate(() => window.MeshAudio.isDucked()), 'not ducked while the tune plays');
+    const before = await page.evaluate(() => window.__notes);
+    await send('Dave', 'traffic during the tune');
+    await send('Dave', 'more traffic during the tune');
+    await page.waitForTimeout(500);
+    assert(await page.evaluate(() => window.__notes) === before, 'packet notes started during the tune');
+    assert(await page.evaluate(() => window.MeshAudio.getVolume()) > 0, 'the volume reads 0 during the tune');
+    await page.waitForFunction(() => window.MeshSeq.playingKey() === null, null, { timeout: 8000 });
+    assert(await page.evaluate(() => window.MeshAudio.isDucked()), 'came back before the 1.5 s release');
+    await page.waitForFunction(() => !window.MeshAudio.isDucked(), null, { timeout: 4000 });
+    await page.click('#liveAudioToggle'); // leave Audio as it was
   });
 
   await step('a picture gets a card and is drawn (where mco-image.js is loaded)', async () => {
