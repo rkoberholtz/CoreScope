@@ -24,7 +24,8 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const MESHSEQ = read('public/meshseq.js');
-const PLAYER = read('public/vendor/meshseq-fc4b2550/sq1-player.js');
+// The vendored player's folder is named after its meshseq commit: follow meshseq.js.
+const PLAYER = read('public/' + /var VENDOR_DIR = '([^']+)'/.exec(MESHSEQ)[1] + 'sq1-player.js');
 const SRC = read('public/live-media.js');
 const VECTORS = JSON.parse(read('test-fixtures/meshseq/test-vectors.json')).vectors;
 const tune = (name) => VECTORS.find((v) => v.name === name).text;
