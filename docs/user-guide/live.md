@@ -72,6 +72,7 @@ Tick **Media** to open a panel of the pictures and tunes sent on the mesh, newes
 
 Tunes play by themselves, one after another, in the order they arrive, each once (a tune's loop setting is ignored here). Every send plays: two people sending the same tune play it twice, while the copies of one message heard by several observers play once. If you start a tune yourself, the queue waits for it to finish.
 
+- While a tune plays, the packet sounds of the **Audio** toggle fade out, and come back 1.5 s after the last tune, so they never play over one.
 - **Sound on / Sound off** in the panel's header turns playing on and off. Off stops the tune that is playing and drops the waiting ones; cards still appear.
 - Browsers only allow a page to make sound after a click. Ticking **Media** is that click. After a reload the panel opens with **Sound off**: click it to hear tunes again.
 - Every packet the page receives counts, including while the view is paused, the tab is in the background, or a filter (favorites, node, region, multibyte) hides the packet from the map. VCR replay stays silent.

@@ -479,6 +479,26 @@ test('without the player loaded: the player shows loading, disabled', () => {
     assert.strictEqual(await none.MS.unlock(), false);
   });
 
+  atest('onPlayingChange: the key when a tune starts, null when it ends, is stopped, replaced or left', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    const other = s.MS.detect(TUNES.find((v) => v.name === 'loop flag').text);
+    const seen = [];
+    const off = s.MS.onPlayingChange((k) => seen.push(k));
+    await s.MS.toggle(key);
+    s.clock.t = 3.1;
+    s.intervals.forEach((f) => f && f()); // the pass ends
+    await s.MS.toggle(key);
+    s.MS.stop();
+    await s.MS.toggle(key);
+    await s.MS.toggle(other); // replaces it
+    s.fire('hashchange');
+    assert.deepStrictEqual(seen, [key, null, key, null, key, null, other, null]);
+    off();
+    await s.MS.toggle(key);
+    assert.strictEqual(seen.length, 8, 'called after unsubscribing');
+  });
+
   atest('a stop before the first pass is scheduled never starts it', async () => {
     const s = sandbox();
     const key = s.MS.detect(RINGTONE);

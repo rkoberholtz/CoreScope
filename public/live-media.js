@@ -20,6 +20,7 @@
   var MAX_QUEUE = 50;   // tunes waiting to play; past this the oldest waiting is dropped
   var SEEN_MAX = 500;   // packet hashes remembered for dedupe
   var BUSY_RETRY_MS = 500; // a tune the viewer started by hand plays out first
+  var DUCK_RELEASE_MS = 1500; // packet sounds return this long after the last tune
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -101,6 +102,8 @@
   var soundBtn = null;
   var toggleEl = null;
   var headerWatch = null; // stops following the Live header's height
+  var offPlaying = null;  // unsubscribes from MeshSeq.onPlayingChange
+  var duckTimer = null;
   var enabled = false;
   var soundOn = false; // the viewer allowed sound in this page (a click)
   var seen = seenSet(SEEN_MAX);
@@ -162,6 +165,28 @@
     if (was && root.MeshSeq && root.MeshSeq.playingKey() === was) root.MeshSeq.stop();
   }
 
+  // ── quieting the packet sounds (MeshAudio, the Audio toggle) ─────────────
+  // While a tune plays the packet sounds fade out; they come back
+  // DUCK_RELEASE_MS after the last one, so queued tunes keep them out.
+
+  function meshAudio() {
+    return root.MeshAudio && typeof root.MeshAudio.setDucked === 'function' ? root.MeshAudio : null;
+  }
+
+  function onPlaying(key) {
+    var A = meshAudio();
+    if (!A) return;
+    if (duckTimer) { root.clearTimeout(duckTimer); duckTimer = null; }
+    if (key) { A.setDucked(true); return; }
+    duckTimer = root.setTimeout(function () { duckTimer = null; A.setDucked(false); }, DUCK_RELEASE_MS);
+  }
+
+  function releaseDuck() {
+    if (duckTimer) { root.clearTimeout(duckTimer); duckTimer = null; }
+    var A = meshAudio();
+    if (A) A.setDucked(false);
+  }
+
   // ── the panel ─────────────────────────────────────────────────────────────
 
   function paintSound() {
@@ -191,6 +216,8 @@
   function soundDown() {
     soundOn = false;
     clearQueue();
+    // A tune the viewer started by hand keeps the packet sounds out until it ends.
+    if (!(root.MeshSeq && root.MeshSeq.playingKey())) releaseDuck();
     paintSound();
   }
 
@@ -244,6 +271,7 @@
     toggleEl = opts.toggle || null;
     enabled = storedEnabled();
     if (toggleEl) toggleEl.checked = enabled;
+    if (root.MeshSeq && root.MeshSeq.onPlayingChange) offPlaying = root.MeshSeq.onPlayingChange(onPlaying);
     if (!panel) return;
     headerWatch = followHeader(panel, opts.header || null);
     var content = panel.querySelector('.panel-content');
@@ -271,6 +299,7 @@
     seen.clear();
     if (soundBtn && soundBtn.parentNode) soundBtn.parentNode.removeChild(soundBtn);
     if (headerWatch) { headerWatch(); headerWatch = null; }
+    if (offPlaying) { offPlaying(); offPlaying = null; releaseDuck(); }
     panel = listEl = soundBtn = toggleEl = null;
   }
 
