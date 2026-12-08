@@ -80,14 +80,14 @@
     }
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     masterGain = audioCtx.createGain();
-    masterGain.gain.value = _pendingVolume;
+    masterGain.gain.value = ducked ? 0 : _pendingVolume;
     masterGain.connect(audioCtx.destination);
   }
 
   // === Engine: Sonify ===
 
   function sonifyPacket(pkt) {
-    if (!audioEnabled || !currentVoice) return;
+    if (!audioEnabled || !currentVoice || ducked) return;
     if (!audioCtx) initAudio();
     if (!audioCtx) return;
     if (audioCtx.state === 'suspended') {
@@ -161,11 +161,44 @@
   function getBPM() { return bpm; }
 
   function setVolume(val) {
-    if (masterGain) masterGain.gain.value = Math.max(0, Math.min(1, val));
+    const v = Math.max(0, Math.min(1, val));
+    _pendingVolume = v;
+    if (masterGain && !ducked) setGainNow(v);
     localStorage.setItem('live-audio-volume', val);
   }
 
-  function getVolume() { return masterGain ? masterGain.gain.value : 0.3; }
+  // The user's volume, also while ducked (the gain is then fading to 0).
+  function getVolume() { return masterGain ? _pendingVolume : 0.3; }
+
+  // === Ducking: packet sounds step aside while a meshseq tune plays ===
+  // (live-media.js on the Live page). Not a setting: nothing is stored.
+  let ducked = false;
+  const DUCK_TIME_CONSTANT = 0.1; // s; silent in about 0.3 s, no click
+
+  function setGainNow(v) {
+    const g = masterGain.gain;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(audioCtx.currentTime); // a fade must not override it
+    g.value = v;
+  }
+
+  function fadeTo(v) {
+    if (!masterGain || !audioCtx) return;
+    const g = masterGain.gain;
+    const t = audioCtx.currentTime;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(t);
+    if (g.setTargetAtTime) g.setTargetAtTime(v, t, DUCK_TIME_CONSTANT);
+    else g.value = v;
+  }
+
+  /** Fade packet sounds out (on) or back to the user's volume; no new notes while ducked. */
+  function setDucked(on) {
+    on = !!on;
+    if (on === ducked) return;
+    ducked = on;
+    fadeTo(on ? 0 : _pendingVolume);
+  }
+
+  function isDucked() { return ducked; }
 
   function restore() {
     const saved = localStorage.getItem('live-audio-enabled');
@@ -202,6 +235,7 @@
   // Export engine + helpers for voice modules
   window.MeshAudio = {
     sonifyPacket,
+    setDucked, isDucked,
     setEnabled, isEnabled,
     setBPM, getBPM,
     setVolume, getVolume,
