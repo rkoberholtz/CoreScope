@@ -52,11 +52,11 @@ What the fork adds:
   Nothing plays until you click; the player loads only when a tune is on
   screen. Uses code
   from meshseq: its reference decoder and synth
-  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/fc4b255a5692c5962e2f561a870b0803f93ec805/site/sq1-player.js)
-  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/fc4b255a5692c5962e2f561a870b0803f93ec805/test-vectors.json),
-  copied unchanged from commit `fc4b2550` (meshseq 0.9.0: chords, swing, glide
-  and a message; MIT licence, kept with the copy in
-  `public/vendor/meshseq-fc4b2550/`). See
+  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/fbcbe3b84c0816eb2dfc44cd3b35a1e5b53eac2b/site/sq1-player.js)
+  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/fbcbe3b84c0816eb2dfc44cd3b35a1e5b53eac2b/test-vectors.json),
+  copied unchanged from commit `fbcbe3b8` (meshseq 0.10.0: chords, fast arps,
+  swing, glide and a message; MIT licence, kept with the copy in
+  `public/vendor/meshseq-fbcbe3b8/`). See
   [Tunes (meshseq)](docs/user-guide/channels.md#tunes-meshseq).
 - **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
   (branch: `feat/mcoimg`): upstream pull request
