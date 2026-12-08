@@ -51,7 +51,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 //   Type 4, soft drum hits: groups of [pattern index] [sound mask] [a step bitmap per sound]; a set bit makes that
 //   hit soft (10 dB below full). Hits that aren't marked play at full, as they would for a player without it.
 const REV = 4, SPAN = 29, REP = 30, TIE = 31, SHORT_DIST = 64, SHORT_REP = 17, MAXDIST = 512, MAXREP = 513, MAXBYTES = 16383;
-const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
+const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, EXT_FAST = 10, FAST_MS = 20, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
 // part levels 0-15: 15 is full, each step below is 2 dB quieter. Soft drum hits play 10 dB below full.
 const FULL_LEVEL = 15, SOFT_GAIN = Math.pow(10, -10 / 20);
 const levelGain = (L) => L == null || L >= FULL_LEVEL ? 1 : Math.pow(10, -(FULL_LEVEL - Math.max(0, L)) * 2 / 20);
@@ -274,17 +274,22 @@ function encodeSong(song) {
   }
   const pickup = song.pickup | 0, hasPickup = pickup > 0 && pickup < bar;
   // voice groups: each a mask of the voices in it that have notes; a group needs two
-  const groupData = [];
+  const groupData = [], fastData = [], fastVoices = new Set();
   for (const ks of song.groups || []) {
     let m = 0, n = 0;
     for (const k of ks) if (k < MAXVOICES && voices[k] && voices[k].ev.length && !(m & (1 << k))) { m |= 1 << k; n++; }
-    if (n >= 2) groupData.push(m & 0xFF, m >> 8);
+    if (n >= 2) {
+      groupData.push(m & 0xFF, m >> 8);
+      // fast arp (type 10): the group's lowest voice and the step time in ms
+      const f = ks.map((k) => song.parts[k]).find((v) => v && v.fast);
+      if (f) { fastData.push(Math.log2(m & -m), Math.max(1, Math.min(255, Math.round(+f.fast || FAST_MS)))); for (let k = 0; k < MAXVOICES; k++) if (m & (1 << k)) fastVoices.add(k); }
+    }
   }
   const msgData = song.message ? [...utf8Encode(cleanMessage(song.message))] : []; // a message (type 7)
   const swing = Math.max(0, Math.min(100, Math.round(song.swing || 0))); // swing (type 8)
   let glideMask = 0; // glide (type 9): the voices that slide from note to note
-  song.parts.forEach((v, k) => { if (v.glide && k < MAXVOICES && voices[k] && voices[k].ev.length && v.notes.length) glideMask |= 1 << k; });
-  if (arr || extra || levels.length || softData.length || hasPickup || groupData.length || msgData.length || swing || glideMask) parts |= 16;
+  song.parts.forEach((v, k) => { if (v.glide && !fastVoices.has(k) && k < MAXVOICES && voices[k] && voices[k].ev.length && v.notes.length) glideMask |= 1 << k; }); // glide doesn't apply in a fast arp
+  if (arr || extra || levels.length || softData.length || hasPickup || groupData.length || msgData.length || swing || glideMask || fastData.length) parts |= 16;
   if (song.loop) parts |= 128;
   const out = [(REV << 4) | song.spq, clamp(Math.round(song.bpm), 40, 295) - 40, parts];
   if (parts & 8) out.push(bar);
@@ -316,6 +321,7 @@ function encodeSong(song) {
   if (msgData.length) out.push(EXT_MESSAGE, ...varint(msgData.length), ...msgData);
   if (swing) out.push(...(song.swing16 ? [EXT_SWING, 2, swing, 1] : [EXT_SWING, 1, swing])); // 8th swing unless it says 16ths
   if (glideMask) out.push(EXT_GLIDE, 2, glideMask & 0xFF, glideMask >> 8);
+  if (fastData.length) out.push(EXT_FAST, ...varint(fastData.length), ...fastData);
   return { bytes: Uint8Array.from(out), voices, truncated };
 }
 
@@ -386,6 +392,35 @@ function spreadChords(notes) {
 // how loud each voice plays in the mix. more than two parts at once add up, so they're scaled by √(2 / parts); a voice
 // group counts as one part, and its voices share it (each 1 / √(voices in the group)), so a chord sits about level
 // with a single note. a voice group is song.groups (decoded) or a part with chords: true (the editor's chord lane)
+// ---- fast arp (type 10): a voice group whose notes, where they sound together, are cycled very fast in one voice,
+// lowest first, a step every `fast` ms, like a tracker's arpeggio effect. heldSegments cuts notes into stretches where
+// the same pitches are held; a stretch starts over wherever a note starts. playParts gives the parts as they play:
+// each fast group becomes its first voice playing one note per stretch, with arp: { ms, offs } (semitones above it)
+function heldSegments(notes) {
+  const ev = []; for (const n of notes) ev.push([n.s, 1, n.p], [n.s + n.l, -1, n.p]);
+  ev.sort((x, y) => x[0] - y[0]);
+  const held = new Map(), segs = [];
+  for (let i = 0; i < ev.length; ) {
+    const t = ev[i][0]; let struck = false;
+    for (; i < ev.length && ev[i][0] === t; i++) { const [, d, p] = ev[i]; held.set(p, (held.get(p) || 0) + d); if (d > 0) struck = true; }
+    const set = [...held].filter(([, c]) => c > 0).map(([p]) => p).sort((x, y) => x - y), key = set.join();
+    const last = segs[segs.length - 1];
+    if (last && !struck && last.key === key) continue;
+    segs.push({ t, set, key });
+  }
+  return segs.slice(0, -1).map((g, i) => ({ s: g.t, l: segs[i + 1].t - g.t, set: g.set })).filter((g) => g.set.length);
+}
+function playParts(song) {
+  const fast = (song.groups || []).filter((ks) => song.parts[ks[0]] && song.parts[ks[0]].fast);
+  if (!fast.length) return song.parts;
+  const parts = song.parts.slice();
+  for (const ks of fast) {
+    const { glide, ...v0 } = song.parts[ks[0]], ms = +v0.fast || FAST_MS;
+    parts[ks[0]] = { ...v0, notes: heldSegments(ks.flatMap((k) => song.parts[k].notes)).map((g) => ({ s: g.s, l: g.l, p: g.set[0], arp: { ms, offs: g.set.map((p) => p - g.set[0]) } })) };
+    for (const k of ks.slice(1)) parts[k] = { ...song.parts[k], notes: [] };
+  }
+  return parts;
+}
 function mixOf(song) {
   const share = song.parts.map(() => 1), grouped = new Set();
   let parts = 0;
@@ -393,6 +428,7 @@ function mixOf(song) {
     const on = ks.filter((k) => song.parts[k] && song.parts[k].notes.length);
     if (!on.length) continue;
     parts++;
+    if (song.parts[ks[0]].fast) { for (const k of on) { share[k] = k === ks[0] ? 1 : 0; grouped.add(k); } continue; } // one note at a time
     for (const k of on) { share[k] = 1 / Math.sqrt(on.length); grouped.add(k); }
   }
   song.parts.forEach((v, k) => {
@@ -469,7 +505,7 @@ function decodeBytes(b) {
   };
   if (b[2] & 4) readPattern(song.drums.hits);
   if (b[2] & 16) {
-    const pendLevels = {}, pendSoft = {}, pendGroups = []; let pendGlide = 0; // applied after every block is read: blocks may come in any order
+    const pendLevels = {}, pendSoft = {}, pendGroups = []; let pendGlide = 0; const pendFast = []; // applied after every block is read: blocks may come in any order
     while (i < b.length) {
       need(2);
       const type = b[i++];
@@ -497,6 +533,8 @@ function decodeBytes(b) {
         for (; i < end; i++) pendLevels[b[i] >> 4] = b[i] & 15;
       } else if (type === EXT_SOFT) {
         bounded(() => { while (i < end) { need(1); const j = b[i++], h = emptyHits(); readPattern(h); pendSoft[j] = h; } });
+      } else if (type === EXT_FAST) {
+        for (; i + 1 < end; i += 2) pendFast.push([b[i], b[i + 1]]); // a voice of the group, then ms per step
       } else if (type === EXT_GLIDE && n >= 2) {
         pendGlide |= b[i] | (b[i + 1] << 8); // a voice mask, low byte first
       } else if (type === EXT_SWING && n) {
@@ -525,6 +563,8 @@ function decodeBytes(b) {
     }
     if (groups.length) song.groups = groups;
     song.parts.forEach((v, k) => { if (pendGlide & (1 << k) && v.notes.length) v.glide = true; }); // glide (type 9)
+    // fast arp (type 10): on the group that holds the voice it names (kept on the group's first voice); else ignored
+    for (const [k, ms] of pendFast) { const g = groups.find((ks) => ks.includes(k)); if (g && !song.parts[g[0]].fast) song.parts[g[0]].fast = ms || FAST_MS; }
     for (const [j, h] of Object.entries(pendSoft)) {
       const pat = +j === 0 ? song.drums.hits : song.drums.extra[+j - 1];
       if (!pat) continue; // a pattern that doesn't exist
@@ -811,7 +851,7 @@ function tracked(c0) {
 // how long a glide takes: longer for a bigger leap (about 80 ms for a semitone, up to 160 ms for an octave or more),
 // and never more than half the note
 const glideTime = (semis, dur) => Math.min(GLIDE_MAX, GLIDE_SEC + GLIDE_PER * Math.abs(semis), dur / 2);
-function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null) {
+function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null, arp = null) {
   const { c, seal } = tracked(c0);
   const R = INSTRUMENTS[prog] || INSTRUMENTS[81];
   const freq = 440 * Math.pow(2, (p - 69) / 12);
@@ -879,10 +919,13 @@ function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null)
   const pitchMods = [];
   // glide (type 9): a note that slides in starts at the pitch it comes from and gets to its own in glideTime, in place
   // of the instrument's own bend
-  const glide = from != null && from !== p ? (from - p) * 100 : 0, gT = glide ? glideTime(from - p, dur) : 0;
+  const glide = !arp && from != null && from !== p ? (from - p) * 100 : 0, gT = glide ? glideTime(from - p, dur) : 0;
+  // fast arp (type 10): the pitch steps through the held notes every arp.ms, in place of the bend, without a new attack
+  const arpAt = (fn) => { const dt = Math.max(0.001, arp.ms / 1000); for (let i = 0, t = t0; t < stopAt && i < 20000; i++, t += dt) fn(arp.offs[i % arp.offs.length], t); };
   const addPitch = (param) => {
     const base = param.value;
-    if (glide) { param.setValueAtTime(base + glide, t0); param.linearRampToValueAtTime(base, t0 + gT); }
+    if (arp) arpAt((o, t) => param.setValueAtTime(base + o * 100, t));
+    else if (glide) { param.setValueAtTime(base + glide, t0); param.linearRampToValueAtTime(base, t0 + gT); }
     else if (R.bend) { param.setValueAtTime(R.bend[0] * 100, t0); param.setTargetAtTime(0, t0, R.bend[1] / 3); }
     pitchMods.push(param);
   };
@@ -896,7 +939,8 @@ function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null)
 
   if (R.noise) { // pitched noise: the filter (relative to the note) gives it its pitch
     const n = c.createBufferSource(); n.buffer = noiseBuffer(c); n.loop = true;
-    if (glide) { n.playbackRate.setValueAtTime(Math.pow(2, glide / 1200), t0); n.playbackRate.exponentialRampToValueAtTime(1, t0 + gT); }
+    if (arp) arpAt((o, t) => n.playbackRate.setValueAtTime(Math.pow(2, o / 12), t));
+    else if (glide) { n.playbackRate.setValueAtTime(Math.pow(2, glide / 1200), t0); n.playbackRate.exponentialRampToValueAtTime(1, t0 + gT); }
     else if (R.bend) { n.playbackRate.setValueAtTime(Math.pow(2, R.bend[0] / 12), t0); n.playbackRate.setTargetAtTime(1, t0, R.bend[1] / 3); }
     n.connect(head); n.start(t0); n.stop(stopAt);
   } else {
@@ -1094,7 +1138,7 @@ function play(c, song, out, when, opts = {}) {
   // more than two parts at once add up: they're scaled by √(2 / parts), a voice group counting as one (see mixOf)
   const mix = mixOf(song), vbus = c.createGain();
   vbus.gain.value = mix.bus; vbus.connect(out);
-  for (const [k, v] of song.parts.entries()) {
+  for (const [k, v] of playParts(song).entries()) { // (a fast arp group plays as its first voice: see playParts)
     // each voice at its saved level (an extension; full when there isn't one), and its share of a group
     const vg = c.createGain(); vg.gain.value = levelGain(v.level) * mix.share[k]; vg.connect(vbus); live[k] = vg;
     const R = INSTRUMENTS[v.voice] || INSTRUMENTS[DEFAULT_VOICE];
@@ -1102,7 +1146,7 @@ function play(c, song, out, when, opts = {}) {
     v.notes.forEach((n, i) => {
       const t = start + swungStep(song, n.s) * stepSec, d = swingOf(song) ? (swungStep(song, n.s + n.l) - swungStep(song, n.s)) * stepSec : n.l * stepSec; // (swing, type 8)
       notes.push({ t, ch: k, end: t + d + (R.r ?? 0.1) * 4 + 0.1 + (R.echo ? R.echo[0] * 6 : 0),
-        play: (cx, o, tt) => voiceNote(cx, o, v.voice, n.p, tt, d, 1, voicePhase(k), froms[i]) });
+        play: (cx, o, tt) => voiceNote(cx, o, v.voice, n.p, tt, d, 1, voicePhase(k), froms[i], n.arp) });
     });
   }
   const dbus = c.createGain(); dbus.gain.value = DRUM_LEVEL * levelGain(song.drums.level); dbus.connect(out);
@@ -1131,7 +1175,7 @@ function stop(out) {
   try { out.gain.setTargetAtTime(0, out.context.currentTime, 0.01); setTimeout(() => out.disconnect(), 200); } catch {}
 }
 
-const SQ1 = { PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms };
+const SQ1 = { PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms, heldSegments, playParts, FAST_MS };
 if (typeof module !== "undefined" && module.exports) module.exports = SQ1;
 else root.SQ1 = SQ1;
 })(typeof globalThis !== "undefined" ? globalThis : this);
