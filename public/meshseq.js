@@ -397,7 +397,21 @@
     if (a.timer) clearInterval(a.timer);
     try { root.SQ1.stop(a.out); } catch (_) {}
     paint();
+    notify(null); // before onEnd, so a queue's next tune reads as a change back to playing
     if (a.onEnd) a.onEnd(why);
+  }
+
+  // Listeners told the key when a tune starts and null when it ends, however
+  // it ends. Live's media window quiets the packet sounds with it.
+  var playingListeners = [];
+  function onPlayingChange(fn) {
+    playingListeners.push(fn);
+    return function () { playingListeners = playingListeners.filter(function (f) { return f !== fn; }); };
+  }
+  function notify(key) {
+    playingListeners.slice().forEach(function (fn) {
+      try { fn(key); } catch (e) { console.warn('[meshseq] playing listener:', e && e.message); }
+    });
   }
 
   // Start key from its first note; called from a click (the AudioContext must
@@ -415,6 +429,7 @@
     var mine = { key: key, out: out, timer: null, once: !!opts.once, onEnd: opts.onEnd || null };
     active = mine;
     paint();
+    notify(key);
     return Promise.resolve(resumed).then(function () {
       return Promise.resolve(SQ1.fit(out, d.song)).catch(function () {});
     }).then(function () {
@@ -525,6 +540,7 @@
     load: load,
     play: play,
     playOnce: playOnce,
+    onPlayingChange: onPlayingChange,
     unlock: unlock,
     stop: stop,
     toggle: toggle,
