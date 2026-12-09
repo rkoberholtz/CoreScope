@@ -583,6 +583,29 @@ test('the playhead\'s place: through the pass that is sounding, clamped', () => 
     assert.deepStrictEqual(calls.stop, [1, 2]);
   });
 
+  atest('the same tune in two messages: playing, Loop and Text belong to the one clicked', async () => {
+    const { MS } = sandbox();
+    const key = MS.detect(RINGTONE);
+    const slotOf = (h) => (h.match(/data-sq1-slot="([^"]*)"/) || [])[1];
+    const a = MS.html(RINGTONE, null, 'pkt-a');
+    const b = MS.html(RINGTONE, null, 'pkt-b');
+    assert.ok(slotOf(a) && slotOf(b) && slotOf(a) !== slotOf(b), 'slots: ' + slotOf(a) + ' / ' + slotOf(b));
+    assert.strictEqual(await MS.toggle(key, slotOf(a)), true);
+    assert.ok(/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-a')), 'the clicked one is not playing');
+    assert.ok(!/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-b')), 'the other copy shows as playing');
+    assert.strictEqual(await MS.toggle(key, slotOf(b)), true, 'clicking the other copy should play it, not stop');
+    assert.ok(/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-b')) && !/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-a')));
+    MS.stop();
+    MS.setText(key, true, slotOf(a));
+    MS.setLoop(key, true, slotOf(a));
+    const a2 = MS.html(RINGTONE, null, 'pkt-a'), b2 = MS.html(RINGTONE, null, 'pkt-b');
+    assert.ok(/aria-expanded="true"/.test(a2) && /aria-expanded="false"/.test(b2), 'Text opened on both');
+    assert.ok(/data-sq1-action="loop" aria-pressed="true"/.test(a2) && /data-sq1-action="loop" aria-pressed="false"/.test(b2), 'Loop set on both');
+    // no id: the tune itself is the slot, as before
+    const plain = MS.html(RINGTONE);
+    assert.strictEqual(slotOf(plain), key.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+  });
+
   atest('navigation (hashchange) stops the tune', async () => {
     const s = sandbox();
     await s.MS.toggle(s.MS.detect(RINGTONE));

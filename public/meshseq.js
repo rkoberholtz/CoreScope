@@ -166,8 +166,11 @@
   // ── decode cache (LRU) ────────────────────────────────────────────────────
   // key -> { song, info } or { error }
   var cache = new Map();
-  var loopPref = new Map(); // key -> boolean, the viewer's Loop choice
-  var textOpen = new Set(); // keys whose text the viewer opened (Text); cleared on navigation
+  // A slot is one player on the page: its message's id and the tune's place in
+  // it, or the tune itself when the caller gave no id. The same tune sent in
+  // two messages is two slots, each with its own play, Loop and Text state.
+  var loopPref = new Map(); // slot -> boolean, the viewer's Loop choice
+  var textOpen = new Set(); // slots whose text the viewer opened (Text); cleared on navigation
 
   function remember(key, value) {
     if (cache.has(key)) cache.delete(key);
@@ -279,10 +282,11 @@
     return parts.join(' · ');
   }
 
-  function loopOn(key) {
+  function loopOn(key, slot) {
     var d = cache.get(key);
+    if (slot == null) slot = key;
     if (d && d.info && !d.info.canLoop) return false;
-    if (loopPref.has(key)) return loopPref.get(key);
+    if (loopPref.has(slot)) return loopPref.get(slot);
     return !!(d && d.info && d.info.loop);
   }
 
@@ -291,16 +295,19 @@
   /**
    * A message body with its tunes drawn as players, or null when it has none
    * that decode (the caller then shows the text as usual). The text around
-   * the tunes goes through formatText (default: HTML-escaped).
+   * the tunes goes through formatText (default: HTML-escaped). id names the
+   * message (its packet hash), so that the same tune in two messages plays,
+   * loops and opens on its own.
    */
-  function html(text, formatText) {
+  function html(text, formatText, id) {
     var tunes = findTunes(text);
     if (!tunes.length) return null;
     var fmt = typeof formatText === 'function' ? formatText : esc;
     var out = '';
     var pos = 0;
     for (var i = 0; i < tunes.length; i++) {
-      var player = playerHtml(tunes[i].key, tunes[i].raw, tunes[i].alt);
+      var slot = id != null && id !== '' ? id + '#' + i : tunes[i].key;
+      var player = playerHtml(tunes[i].key, tunes[i].raw, tunes[i].alt, slot);
       if (!player) continue; // doesn't decode: stays part of the text around it
       out += around(fmt, text.slice(pos, tunes[i].start)) + player;
       pos = tunes[i].end;
@@ -314,14 +321,15 @@
   }
 
   // One tune's player; null when it is known not to decode.
-  function playerHtml(key, raw, alt) {
+  function playerHtml(key, raw, alt, slot) {
     var d = decoded(key);
     if (d && d.error) return null;
     if (!d) load(); else paintSoon();
-    var playing = !!(active && active.key === key);
-    var loop = loopOn(key);
-    var open = textOpen.has(key);
-    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '" data-sq1-raw="' + esc(raw) + '"' +
+    if (slot == null) slot = key;
+    var playing = isPlaying(key, slot);
+    var loop = loopOn(key, slot);
+    var open = textOpen.has(slot);
+    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '" data-sq1-slot="' + esc(slot) + '" data-sq1-raw="' + esc(raw) + '"' +
       (alt ? ' data-sq1-alt="' + esc(alt) + '"' : '') + '>' +
       '<div class="sq1-row">' +
         '<button type="button" class="sq1-btn sq1-toggle" data-sq1-action="toggle" aria-pressed="' + playing + '"' +
@@ -540,6 +548,7 @@
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       var key = el.getAttribute('data-sq1');
+      var slot = slotOf(el);
       var d = decoded(key);
       if (d && d.error) {
         // Before the player loaded: a tune ending in . , ) ! ? : or " plays without it.
@@ -548,7 +557,7 @@
         var ad = alt ? decoded(alt) : null;
         if (ad && !ad.error) {
           el.insertAdjacentHTML('afterend', '<span class="sq1-around">' + esc(raw.slice(-1)) + '</span>');
-          el.outerHTML = playerHtml(alt, raw.slice(0, -1));
+          el.outerHTML = playerHtml(alt, raw.slice(0, -1), null, slot !== key ? slot : null); // keeps a message's slot
           continue;
         }
         var code = doc.createElement('span');
@@ -556,7 +565,7 @@
         el.replaceWith(code);
         continue;
       }
-      var playing = !!(active && active.key === key);
+      var playing = isPlaying(key, slot);
       el.classList.toggle('sq1-playing', playing);
       el.classList.toggle('sq1-loading', !d);
       var btn = el.querySelector('.sq1-toggle');
@@ -571,7 +580,7 @@
       if (loopBtn) {
         loopBtn.disabled = !d || !d.info.canLoop;
         loopBtn.title = loopTitle(d);
-        loopBtn.setAttribute('aria-pressed', String(loopOn(key)));
+        loopBtn.setAttribute('aria-pressed', String(loopOn(key, slot)));
       }
       if (info && d) info.textContent = infoText(d.info);
       var msg = el.querySelector('.sq1-message');
@@ -579,7 +588,7 @@
         msg.textContent = d.info.message;
         msg.hidden = !d.info.message;
       }
-      var open = textOpen.has(key);
+      var open = textOpen.has(slot);
       var textBtn = el.querySelector('.sq1-text-btn');
       var textBox = el.querySelector('.sq1-text');
       if (textBtn) textBtn.setAttribute('aria-expanded', String(open));
@@ -623,7 +632,16 @@
 
   // ── playback ──────────────────────────────────────────────────────────────
   var ctx = null;    // one AudioContext, made on the first click
-  var active = null; // { key, out, timer }
+  var active = null; // { key, slot, out, timer }
+
+  function isPlaying(key, slot) {
+    return !!(active && active.key === key && active.slot === (slot == null ? key : slot));
+  }
+
+  // A drawn player's slot (one drawn before slots existed: its tune).
+  function slotOf(el) {
+    return el.getAttribute('data-sq1-slot') || el.getAttribute('data-sq1');
+  }
 
   function audioContext() {
     if (ctx) return ctx;
@@ -642,9 +660,12 @@
     paint();
   }
 
-  // Start key from its first note; called from a click (the AudioContext must
-  // be made or resumed inside one). Resolves when the first pass is scheduled.
-  function play(key) {
+  // Start key from its first note, in the player at opts.slot (default: the
+  // tune); called from a click (the AudioContext must be made or resumed
+  // inside one). Resolves when the first pass is scheduled.
+  function play(key, opts) {
+    opts = opts || {};
+    var slot = opts.slot == null ? key : opts.slot;
     var d = decoded(key);
     var SQ1 = root.SQ1;
     if (!d || d.error || !SQ1) return Promise.resolve(false);
@@ -653,7 +674,7 @@
     if (!ac) return Promise.resolve(false);
     var resumed = ac.state === 'suspended' && ac.resume ? ac.resume() : Promise.resolve();
     var out = SQ1.output(ac);
-    var mine = { key: key, out: out, timer: null, passes: [] };
+    var mine = { key: key, slot: slot, out: out, timer: null, passes: [] };
     active = mine;
     paint();
     return Promise.resolve(resumed).then(function () {
@@ -665,7 +686,7 @@
       mine.passes.push([Math.min(t0 + PLAY_LEAD, end), end]);
       mine.timer = setInterval(function () {
         if (active !== mine) return;
-        if (ac.currentTime > end - LOOP_AHEAD && loopOn(key)) {
+        if (ac.currentTime > end - LOOP_AHEAD && loopOn(key, slot)) {
           var from = end;
           end = SQ1.play(ac, d.song, out, from);
           mine.passes.push([from, end]);
@@ -677,18 +698,19 @@
     });
   }
 
-  function toggle(key) {
-    if (active && active.key === key) { stop(); return Promise.resolve(false); }
-    return play(key);
+  function toggle(key, slot) {
+    if (isPlaying(key, slot)) { stop(); return Promise.resolve(false); }
+    return play(key, { slot: slot });
   }
 
-  function setLoop(key, on) {
-    loopPref.set(key, !!on);
+  function setLoop(key, on, slot) {
+    loopPref.set(slot == null ? key : slot, !!on);
     paint();
   }
 
-  function setText(key, open) {
-    if (open) textOpen.add(key); else textOpen.delete(key);
+  function setText(key, open, slot) {
+    var s = slot == null ? key : slot;
+    if (open) textOpen.add(s); else textOpen.delete(s);
     paint();
   }
 
@@ -735,10 +757,11 @@
     e.preventDefault();
     e.stopPropagation();
     var key = player.getAttribute('data-sq1');
-    if (t.getAttribute('data-sq1-action') === 'toggle') toggle(key);
-    else if (t.getAttribute('data-sq1-action') === 'text') setText(key, !textOpen.has(key));
+    var slot = slotOf(player);
+    if (t.getAttribute('data-sq1-action') === 'toggle') toggle(key, slot);
+    else if (t.getAttribute('data-sq1-action') === 'text') setText(key, !textOpen.has(slot), slot);
     else if (t.getAttribute('data-sq1-action') === 'copy') copy(key, t);
-    else setLoop(key, !loopOn(key));
+    else setLoop(key, !loopOn(key, slot), slot);
   }
 
   if (root.document && root.document.addEventListener) root.document.addEventListener('click', onClick);

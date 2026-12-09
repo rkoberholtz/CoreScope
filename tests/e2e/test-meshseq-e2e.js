@@ -4,8 +4,8 @@
  * Needs the fixture server with test-fixtures/meshseq/e2e-seed.sql applied:
  * #meshseq-e2e holds a plain message (Dave), the ringtone demo (Eve), the
  * traveler demo (Frank), a cut-off sq1 that must stay text (Grace), the
- * loop-flag vector (Heidi), a tune with a message (Kim) and one with a chord
- * group (Liam), and tunes inside other text: after a reply prefix
+ * loop-flag vector (Heidi), a tune with a message (Kim), one with a chord
+ * group (Liam), the ringtone again (Nina), and tunes inside other text: after a reply prefix
  * (Ivan, "@Eve listen: sq1:…"), with text on both sides (Judy) and with "!"
  * typed straight after it (Mia, meshseq 0.11: the "!" stays text). Real Web Audio in Chromium; SQ1.play and SQ1.stop
  * are wrapped to count calls.
@@ -95,7 +95,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
   });
 
   await page.goto(CHANNEL_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 8, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 9, null, { timeout: 15000 });
   // Count what the page asks of the player.
   await page.evaluate(() => {
     window.__sq1 = { play: 0, stop: 0 };
@@ -264,6 +264,28 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
     await page.waitForTimeout(100);
     assert((await stripOf('Frank')).head === null, 'the playhead stayed after Stop');
+  });
+
+  await step('the same tune in two messages: play, Loop and Text belong to the one clicked', async () => {
+    await click('Eve', 'toggle');
+    await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
+    let eve = await playerOf('Eve'), nina = await playerOf('Nina');
+    assert(eve.playing && !nina.playing && nina.label === 'Play tune', JSON.stringify({ eve, nina }));
+    await page.waitForTimeout(300);
+    assert((await stripOf('Nina')).head === null, 'a playhead on the copy that is not playing');
+    await click('Nina', 'toggle');
+    await page.waitForTimeout(200);
+    eve = await playerOf('Eve'); nina = await playerOf('Nina');
+    assert(nina.playing && !eve.playing, 'clicking the copy did not move playback to it: ' + JSON.stringify({ eve: eve.playing, nina: nina.playing }));
+    await click('Nina', 'loop');
+    await click('Nina', 'text');
+    eve = await playerOf('Eve'); nina = await playerOf('Nina');
+    assert(nina.loop === 'true' && eve.loop === 'false', 'Loop: ' + nina.loop + ' / ' + eve.loop);
+    assert(nina.textShown && !eve.textShown, 'Text: ' + nina.textShown + ' / ' + eve.textShown);
+    await click('Nina', 'toggle');
+    await click('Nina', 'loop');
+    await click('Nina', 'text');
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
   });
 
   await step('a click on a player does not open the sender or change the page', async () => {
