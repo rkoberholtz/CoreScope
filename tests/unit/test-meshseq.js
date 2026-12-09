@@ -21,7 +21,7 @@ const assert = require('assert');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'meshseq.js'), 'utf8');
-const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-fbcbe3b8', 'sq1-player.js'), 'utf8');
+const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-76d44561', 'sq1-player.js'), 'utf8');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, 'test-fixtures', 'meshseq', 'test-vectors.json'), 'utf8')).vectors;
 
 let passed = 0, failed = 0;
@@ -75,8 +75,9 @@ function rejectText(SQ1, hex) {
   return 'sq1:' + SQ1.b91encode(Uint8Array.from(Buffer.from(hex, 'hex')));
 }
 
-const TUNES = VECTORS.filter((v) => v.text);
+const TUNES = VECTORS.filter((v) => v.text && !(v.expect && v.expect.error));
 const REJECTS = VECTORS.filter((v) => v.expect && v.expect.error);
+const keysIn = (h) => [...h.matchAll(/data-sq1="([^"]*)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
 const RINGTONE = TUNES.find((v) => v.name === 'demo: ringtone').text;
 
 console.log('\n=== meshseq tunes ===');
@@ -140,14 +141,38 @@ test('the ringtone demo: 0:03, 115 bpm, 1 voice, no drums', () => {
   assert.ok(!h.includes('disabled'), 'controls disabled with the player loaded');
 });
 
-test('reject vectors and damaged text stay text', () => {
+test('reject vectors and damaged text stay text (or play as meshseq\'s own chat rule plays them)', () => {
   const { MS, SQ1 } = sandbox();
   for (const v of REJECTS) {
-    const t = rejectText(SQ1, v.hex);
-    assert.ok(MS.detect(t), v.name + ': not even detected');
-    assert.strictEqual(MS.html(t), null, v.name);
+    const t = v.text || rejectText(SQ1, v.hex);
+    assert.throws(() => SQ1.decodeText(t), v.name + ': the player decodes it');
+    // In a chat message meshseq tries a token once more without a final . , ) ! ? : "
+    // ("a text with a character too many" ends in "."): whatever it finds, we find.
+    const found = [...SQ1.findSequences(t)].map((x) => x.text);
+    assert.deepStrictEqual(keysIn(MS.html(t) || ''), found.map((x) => SQ1.cleanText(x)), v.name);
   }
   assert.strictEqual(MS.html(RINGTONE.slice(0, 12)), null, 'cut off');
+  assert.throws(() => SQ1.decodeText(RINGTONE + 'A'));
+  assert.strictEqual(MS.html(RINGTONE + 'A'), null, 'not canonical: a character too many');
+});
+
+test('the text clean-up drops exactly what the player drops (meshseq 0.11 list)', () => {
+  const { MS, SQ1 } = sandbox();
+  const odd = '\u0009\u000B\u001C\u001F\u0085\u00A0\u1680\u2000\u200B\u200D\u2028\u202F\u205F\u2060\u3000\uFEFF\u200E\u00AD';
+  const t = 'sq1:#fKAy' + odd + 'c7W0pXd1Em&+“uJPY”…';
+  assert.strictEqual(MS._cleanText(t), SQ1.cleanText(t));
+});
+
+test('a tune under a second doesn\'t loop, even when it asks to (meshseq 0.11)', () => {
+  const { MS, SQ1 } = sandbox();
+  const song = SQ1.decodeText(MS.detect(TUNES.find((v) => v.name === 'loop flag').text));
+  assert.strictEqual(MS._infoOf(SQ1, song).loop, true);
+  song.bpm = 400; // the same steps, under a second
+  song.parts.forEach((p) => { p.notes = p.notes.filter((n) => n.s < 8); });
+  assert.ok(SQ1.passSeconds(song) < 1, 'not short enough: ' + SQ1.passSeconds(song));
+  const info = MS._infoOf(SQ1, song);
+  assert.strictEqual(info.loop, false, 'loops');
+  assert.strictEqual(info.canLoop, false, 'Loop offered');
 });
 
 test('the markup escapes the text', () => {
@@ -207,7 +232,6 @@ test('previewText: [Tune] for a tune, the text otherwise', () => {
 // ── tunes inside other text ──
 const TRAVELER = TUNES.find((v) => v.name === 'demo: traveler').text;
 const playersIn = (h) => (h.match(/class="sq1-player/g) || []).length;
-const keysIn = (h) => [...h.matchAll(/data-sq1="([^"]*)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
 
 test('a tune after text: the text stays, escaped, before one player', () => {
   const { MS } = sandbox();
@@ -217,7 +241,7 @@ test('a tune after text: the text stays, escaped, before one player', () => {
   assert.deepStrictEqual(keysIn(h), [MS.detect(RINGTONE)]);
 });
 
-test('a tune first, in the middle, two tunes, and word:sq1: with no space', () => {
+test('a tune first, in the middle, two tunes; word:sq1: with no space is not a tune (meshseq 0.11)', () => {
   const { MS } = sandbox();
   let h = MS.html(RINGTONE + ' nice one');
   assert.ok(playersIn(h) === 1 && h.endsWith('<span class="sq1-around"> nice one</span>'), h);
@@ -226,8 +250,8 @@ test('a tune first, in the middle, two tunes, and word:sq1: with no space', () =
   h = MS.html('one ' + RINGTONE + ' two ' + TRAVELER);
   assert.strictEqual(playersIn(h), 2);
   assert.deepStrictEqual(keysIn(h), [MS.detect(RINGTONE), MS.detect(TRAVELER)]);
-  h = MS.html('spirit:' + RINGTONE);
-  assert.ok(playersIn(h) === 1 && h.startsWith('<span class="sq1-around">spirit:</span>'), h);
+  assert.strictEqual(MS.html('spirit:' + RINGTONE), null, 'a tune inside a word');
+  assert.strictEqual(MS.findTunes('xsq1:#fKAyc7W0pXd1Em&+"uJPY"').length, 0);
 });
 
 test('the text around goes through the caller\'s formatter', () => {
@@ -236,12 +260,47 @@ test('the text around goes through the caller\'s formatter', () => {
   assert.ok(h.startsWith('<span class="sq1-around"><b>@[Bob] </b></span>'), h);
 });
 
-test('punctuation typed right after a tune is taken literally', () => {
+test('punctuation typed right after a tune: tried once more without it, and kept as text', () => {
   const { MS } = sandbox();
-  const f = MS.findTunes('wow ' + RINGTONE + '! ok');
-  assert.strictEqual(f.length, 1);
+  for (const p of ['.', ',', ')', '!', '?', ':', '"']) {
+    const msg = 'wow ' + RINGTONE + p + ' ok';
+    const f = MS.findTunes(msg);
+    assert.strictEqual(f.length, 1, p);
+    assert.strictEqual(f[0].key, MS.detect(RINGTONE), p);
+    assert.strictEqual(msg.slice(f[0].end, f[0].end + 1), p, p + ' swallowed');
+    assert.ok(MS.html(msg).includes('<span class="sq1-around">' + (p === '"' ? '&quot;' : p) + ' ok</span>'), p + ': not kept as text');
+  }
+  assert.strictEqual(MS.findTunes('wow ' + RINGTONE + ';').length, 0, '; is not one of them');
+  assert.strictEqual(MS.findTunes('wow ' + RINGTONE + '!!').length, 0, 'only one character comes off');
+});
+
+test('tunes in a message: the same as meshseq\'s own SQ1.findSequences', () => {
+  const { MS, SQ1 } = sandbox();
+  const msgs = [];
+  for (const v of TUNES.filter((x) => x.text === SQ1.cleanText(x.text))) { // phone-mangled ones: see 'split by a phone'
+    msgs.push(v.text, 'listen: ' + v.text, v.text + '!', '(' + v.text + ')', 'x' + v.text, v.text + '. and ' + RINGTONE + '?');
+  }
+  for (const v of REJECTS) if (v.text) msgs.push('see ' + v.text + ' ok');
+  for (const m of msgs) {
+    const ours = MS.findTunes(m).filter((x) => !x.alt).map((x) => [x.start, x.end]);
+    const theirs = SQ1.findSequences(m).slice(0, MS.MAX_TUNES).map((x) => [x.start, x.end]);
+    assert.deepStrictEqual(ours, theirs, JSON.stringify(m.slice(0, 50)));
+  }
+});
+
+test('before the player loads, a tune ending in punctuation carries the cut form to try', () => {
+  const ctx = { console, Map, Promise, Math, Number, String, Array, Object, JSON, Error, setTimeout: () => 0, addEventListener() {} };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(SRC, ctx);
+  const f = ctx.MeshSeq.findTunes('wow ' + RINGTONE + '! and ' + TRAVELER);
+  assert.strictEqual(f.length, 2);
   assert.strictEqual(f[0].raw, RINGTONE + '!');
-  assert.strictEqual(f[0].key, MS.detect(RINGTONE) + '!');
+  assert.strictEqual(f[0].alt, ctx.MeshSeq.detect(RINGTONE));
+  assert.strictEqual(f[1].alt, undefined);
+  assert.strictEqual(ctx.MeshSeq.previewText('wow ' + RINGTONE + '!'), 'wow [Tune]!', 'preview swallowed the "!"');
+  const h = ctx.MeshSeq.html('wow ' + RINGTONE + '!');
+  assert.ok(h.includes('data-sq1-alt="' + RINGTONE.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'), h);
 });
 
 test('words after a whole tune are never swallowed into it', () => {
@@ -552,6 +611,22 @@ test('the playhead\'s place: through the pass that is sounding, clamped', () => 
     assert.deepStrictEqual(JSON.parse(JSON.stringify(s.MS._passes())), []);
   });
 
+  atest('Loop can\'t make a tune under a second loop: the button is off and no second pass is scheduled', async () => {
+    const s = sandbox();
+    const song = s.SQ1.decodeText(s.MS.detect(TUNES.find((v) => v.name === 'loop flag').text));
+    song.bpm = 400;
+    song.parts.forEach((p) => { p.notes = p.notes.filter((n) => n.s < 8); });
+    const key = s.SQ1.encodeText(song);
+    assert.ok(s.SQ1.passSeconds(s.SQ1.decodeText(key)) < 1);
+    const h = s.MS.html(key);
+    assert.ok(/class="sq1-btn sq1-loop"[^>]* disabled title="Too short to loop/.test(h), h);
+    s.MS.setLoop(key, true); // as if clicked anyway
+    await s.MS.toggle(key);
+    s.clock.t = 1.5;
+    s.intervals[0]();
+    assert.strictEqual(s.calls.play.length, 1, 'looped');
+  });
+
   atest('a tune that does not loop stops at its end; Loop plays it again', async () => {
     const s = sandbox();
     const key = s.MS.detect(RINGTONE);
@@ -728,7 +803,8 @@ test('the playhead\'s place: through the pass that is sounding, clamped', () => 
     const { MS } = sandbox();
     const msgs = [];
     for (let i = 0; i < 10000; i++) msgs.push('Message number ' + i + ' about the weather and the mesh, nothing to play here at all');
-    for (let i = 0; i < 1000; i++) msgs.push('listen to this one: ' + TUNES[i % TUNES.length].text + ' enjoy');
+    const plain = TUNES.filter((v) => !/\s/.test(v.text)); // a tune with spaces in it is only whole as a whole message
+    for (let i = 0; i < 1000; i++) msgs.push('listen to this one: ' + plain[i % plain.length].text + ' enjoy');
     const t0 = process.hrtime.bigint();
     let n = 0;
     for (const m of msgs) n += MS.findTunes(m).length;
