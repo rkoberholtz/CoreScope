@@ -6,7 +6,8 @@
  * traveler demo (Frank), a cut-off sq1 that must stay text (Grace), the
  * loop-flag vector (Heidi), a tune with a message (Kim) and one with a chord
  * group (Liam), and tunes inside other text: after a reply prefix
- * (Ivan, "@Eve listen: sq1:…") and with text on both sides (Judy). Real Web Audio in Chromium; SQ1.play and SQ1.stop
+ * (Ivan, "@Eve listen: sq1:…"), with text on both sides (Judy) and with "!"
+ * typed straight after it (Mia, meshseq 0.11: the "!" stays text). Real Web Audio in Chromium; SQ1.play and SQ1.stop
  * are wrapped to count calls.
  *
  * Usage: BASE_URL=http://localhost:13581 node tests/e2e/test-meshseq-e2e.js
@@ -94,7 +95,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
   });
 
   await page.goto(CHANNEL_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 7, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 8, null, { timeout: 15000 });
   // Count what the page asks of the player.
   await page.evaluate(() => {
     window.__sq1 = { play: 0, stop: 0 };
@@ -126,7 +127,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const eve = await playerOf('Eve');
     assert(eve.textShown === false && eve.textExpanded === 'false', JSON.stringify(eve));
     assert(eve.code === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', eve.code);
-    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-fbcbe3b8/sq1-player.js"]').length);
+    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-76d44561/sq1-player.js"]').length);
     assert(n === 1, 'player script tags: ' + n);
   });
 
@@ -161,14 +162,34 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const ivan = await msg('Ivan');
     assert(ivan.players === 1 && ivan.reply === '@Eve' && JSON.stringify(ivan.around) === '["listen: "]' && ivan.aroundVisible, JSON.stringify(ivan));
     const judy = await msg('Judy');
-    assert(judy.players === 1 && JSON.stringify(judy.around) === '["rave cave "," enjoy!"]' && judy.aroundVisible, JSON.stringify(judy));
+    assert(judy.players === 1 && JSON.stringify(judy.around) === '["party line "," enjoy!"]' && judy.aroundVisible, JSON.stringify(judy));
     // Copy takes only the tune, not the words around it.
     await click('Judy', 'text');
     await click('Judy', 'copy');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('.sq1-copy')).some((b) => b.textContent === 'Copied'), null, { timeout: 3000 });
     const clip = await page.evaluate(() => navigator.clipboard.readText());
-    assert(clip.startsWith('sq1:') && !/rave|enjoy|\s/.test(clip), 'clipboard: ' + clip);
+    assert(clip.startsWith('sq1:') && !/party|enjoy|\s/.test(clip), 'clipboard: ' + clip);
     await click('Judy', 'text');
+  });
+
+  await step('meshseq 0.11: a "!" typed straight after a tune comes off it and stays text', async () => {
+    // Drawn before the player loaded (a loading player that carried the cut form), then switched.
+    const mia = await page.evaluate(() => {
+      const m = Array.from(document.querySelectorAll('.ch-msg')).find((x) => x.querySelector('.ch-msg-sender').textContent.trim() === 'Mia');
+      const b = m.querySelector('.ch-msg-bubble');
+      const p = b.querySelector('.sq1-player');
+      return {
+        players: b.querySelectorAll('.sq1-player').length,
+        around: Array.from(b.querySelectorAll('.sq1-around')).map((x) => x.textContent),
+        key: p && p.getAttribute('data-sq1'), loading: p && p.classList.contains('sq1-loading'),
+        drawn: p && p.querySelector('.sq1-roll canvas').width > 0,
+        text: b.textContent.replace(/\s+/g, ' '),
+      };
+    });
+    assert(mia.players === 1 && !mia.loading && mia.drawn, JSON.stringify(mia));
+    assert(JSON.stringify(mia.around) === '["tiptoe for you: ","!"]', JSON.stringify(mia.around));
+    assert(/^sq1:/.test(mia.key) && !mia.key.endsWith('!'), mia.key);
+    assert(await page.evaluate((k) => { try { window.SQ1.decodeText(k); return true; } catch (_) { return false; } }, mia.key), 'the key does not decode');
   });
 
   await step('the channel list previews the last tune as [Tune]', async () => {
@@ -177,7 +198,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
       const p = r && r.querySelector('.ch-item-preview, .ch-row-preview');
       return p ? p.textContent.trim() : null;
     });
-    assert(row === 'Judy: rave cave [Tune] enjoy!', 'preview: ' + row);
+    assert(row === 'Mia: tiptoe for you: [Tune]!', 'preview: ' + row);
   });
 
   await step('a cut-off tune and plain text stay text', async () => {
@@ -295,7 +316,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     await page.waitForSelector('.detail-message .sq1-player:not(.sq1-loading)', { timeout: 15000 });
     const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent,
       around: Array.from(el.querySelectorAll('.sq1-around')).map((x) => x.textContent), players: el.querySelectorAll('.sq1-player').length }));
-    assert(/^\s*Judy:/.test(d.text) && d.players === 1 && JSON.stringify(d.around) === '["rave cave "," enjoy!"]', JSON.stringify(d));
+    assert(/^\s*Judy:/.test(d.text) && d.players === 1 && JSON.stringify(d.around) === '["party line "," enjoy!"]', JSON.stringify(d));
   });
 
   await step('no page errors', async () => {

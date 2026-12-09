@@ -34,7 +34,7 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 [meshseq](https://github.com/gurton-thego/meshseq), by [gurton-thego](https://github.com/gurton-thego), fits a short piece of music into one channel message: `sq1:` followed by basE91 text, like `sq1:#fKAyc7W0pXd1Em&+"uJPY"`. CoreScope draws each tune in a message as a small player, whether the tune is the whole message or sits inside other text ("for the holidays: sq1:…"), which stays around it:
 
 - **Play** plays it, and becomes **Stop** while it plays. Nothing plays until you click.
-- **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
+- **Loop** plays it again each time it ends. It starts on when the tune asks to loop. A tune shorter than a second never loops (its Loop button is greyed out), as meshseq has it.
 - The line beside the buttons gives its length, tempo, voices and whether it has drums. A chord part (several voices the tune marks as one) counts as one voice.
 - A tune can carry a short message ("happy birthday · bob 🎂"), shown in italics under the player.
 - Under it, a strip shows the whole tune, as the meshseq site's overview does: a coloured row per voice with each note at its pitch, a grey row for the drum hits, and thin bar lines. While it plays, a line moves across the strip to show where it is. Under the strip, each voice is named by the instrument it asks for (General MIDI names like "nylon guitar"; a chord part says "(chords)"), then "drums".
@@ -42,11 +42,11 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 
 In the channel list, a tune's preview reads **[Tune]**.
 
-Inside other text, a tune runs from `sq1:` to the next space or the end of the message. Tunes have no end marker and use characters like `. , ! ? )`, so punctuation typed straight after a tune, with no space, counts as part of it and may change how it plays.
+Inside other text, a tune starts with `sq1:` at the start of the message or after a space (not in the middle of a word), and runs to the next space or the end of the message. Tunes have no end marker and can end in characters like `. , ! ? )`. When a tune with one of `. , ) ! ? : "` straight after it doesn't play as written, it is tried once more without that last character, which then stays text: "listen: sq1:…!" plays. This is meshseq's own rule (0.11), so CoreScope finds the same tunes as other meshseq players. A tune must be exactly as sent: one with a character too many or too few at the end stays text.
 
 One tune plays at a time: starting another stops the first, and leaving the page stops it. Something that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
 
-The sound comes from meshseq's own reference player (meshseq 0.10: chords, fast arpeggios, swing and glide play as the tune was written), which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
+The sound comes from meshseq's own reference player (meshseq 0.11: chords, fast arpeggios, swing and glide play as the tune was written), which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
 
 ## Channel keys
 

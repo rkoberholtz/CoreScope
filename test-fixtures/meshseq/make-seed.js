@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const HERE = __dirname;
 const V = JSON.parse(fs.readFileSync(path.join(HERE, 'test-vectors.json'), 'utf8')).vectors;
 const byName = (n) => V.find((v) => v.name === n);
-const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-fbcbe3b8', 'sq1-player.js'));
+const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-76d44561', 'sq1-player.js'));
 const CHANNEL = '#meshseq-e2e';
 
 const MESSAGES = [
@@ -29,7 +29,9 @@ const MESSAGES = [
   ['Liam', byName('extension 6: voice groups').text],
   // Tunes inside other text: a reply prefix, then text on both sides.
   ['Ivan', '@Eve listen: ' + byName('demo: special effect').text],
-  ['Judy', 'rave cave ' + byName('demo: rave cave').text + ' enjoy!'],
+  ['Judy', 'party line ' + byName('demo: party line').text + ' enjoy!'],
+  // meshseq 0.11: punctuation typed straight after a tune comes off it and stays text.
+  ['Mia', 'tiptoe for you: ' + byName('demo: tiptoe').text + '!'],
 ];
 
 const sq = (s) => "'" + String(s).replace(/'/g, "''") + "'";
@@ -37,8 +39,8 @@ const lines = [
   '-- meshseq E2E seed (tests/e2e/test-meshseq-e2e.js), written by make-seed.js:',
   '-- GRP_TXT messages in ' + CHANNEL + ': plain text, the ringtone and traveler demos,',
   '-- a cut-off sq1 that must stay text, the loop-flag vector, a tune with a message,',
-  '-- one with a chord group, and two tunes',
-  '-- inside other text (one after a reply prefix).',
+  '-- one with a chord group, and three tunes',
+  '-- inside other text (one after a reply prefix, one with a "!" straight after it).',
   '-- Apply after migration: sqlite3 <db> < test-fixtures/meshseq/e2e-seed.sql',
 ];
 MESSAGES.forEach(([sender, body], i) => {

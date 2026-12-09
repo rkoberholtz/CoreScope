@@ -35,7 +35,7 @@
   var MAX_SCAN = MAX_LEN * 8; // longer messages are not scanned
   var MAX_TUNES = 4;
   var CACHE_MAX = 64;
-  var VENDOR_DIR = 'vendor/meshseq-fbcbe3b8/';
+  var VENDOR_DIR = 'vendor/meshseq-76d44561/';
   var PLAYER_FILE = 'sq1-player.js';
   // Seconds before a pass ends that the next one is scheduled: the player renders
   // a pass ahead of time and needs about this long (meshseq README, 0.8.1).
@@ -72,11 +72,17 @@
     'bird tweet', 'telephone ring', 'helicopter', 'applause', 'gunshot'
   ];
 
-  // The reference player's cleanText (sq1-player.js), so both accept the same text.
+  // The reference player's cleanText (sq1-player.js, meshseq 0.11: exactly the
+  // spec's list), so both accept the same text.
   function cleanText(t) {
-    return String(t).replace(/[“”„‟″ʺ]/g, '"').replace(/…/g, '...')
-      .replace(/[\s​-‍⁠﻿]+/g, '');
+    return String(t).replace(/[\u201C\u201D\u201E\u201F\u2033\u02BA]/g, '"').replace(/\u2026/g, '...')
+      .replace(/[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200D\u2028-\u2029\u202F\u205F-\u2060\u3000\uFEFF]+/g, '');
   }
+
+  // What ends a tune in a chat message, as the player's findSequences has it.
+  var TOKEN_SPACE = /[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/;
+  // A tune that doesn't decode is tried once more without one of these at its end.
+  var TRAILING = /[.,)!?:"]$/;
 
   /** The cleaned `sq1:` text when the whole message is one tune, else null. */
   function detect(text) {
@@ -98,11 +104,16 @@
   /**
    * The tunes in a message, in order: [{start, end, key, raw}], where
    * text.slice(start, end) is the tune as written (raw) and key its cleaned
-   * form. Each `sq1:` token runs to the next whitespace. A message that
-   * starts with a tune and has whitespace in it may be one tune a phone split
-   * (meshseq's cleanup removes whitespace): it is taken whole only when the
-   * player is loaded, its first token doesn't decode and the whole does, so
-   * words after a tune are never swallowed into it.
+   * form. As meshseq's own SQ1.findSequences (0.11): a tune starts with
+   * `sq1:` at the start of the message or after whitespace and runs to the
+   * next whitespace; one that doesn't decode is tried once more without a
+   * final . , ) ! ? : or ", which then stays text. Before the player has
+   * loaded that can't be known: a tune ending in one of those carries the cut
+   * form as alt, and paint() switches to it if the whole doesn't decode.
+   * A message that starts with a tune and has whitespace in it may be one
+   * tune a phone split (meshseq's cleanup removes whitespace): it is taken
+   * whole only when the player is loaded, its first tune isn't at the start
+   * and the whole decodes, so words after a tune are never swallowed into it.
    */
   function findTunes(text) {
     if (typeof text !== 'string' || text.length > MAX_SCAN || text.indexOf(PREFIX) < 0) return [];
@@ -110,21 +121,36 @@
     var from = 0;
     var at;
     while (out.length < MAX_TUNES && (at = text.indexOf(PREFIX, from)) >= 0) {
+      from = at + PREFIX.length;
+      if (at > 0 && !TOKEN_SPACE.test(text.charAt(at - 1))) continue; // inside a word
       var end = at;
-      while (end < text.length && !/\s/.test(text.charAt(end))) end++;
-      var raw = text.slice(at, end);
-      var key = tokenKey(raw);
-      if (key) out.push({ start: at, end: end, key: key, raw: raw });
+      while (end < text.length && !TOKEN_SPACE.test(text.charAt(end))) end++;
       from = end;
+      var tune = tuneAt(text, at, end);
+      if (tune) out.push(tune);
     }
     var t = text.trim();
     if (t.slice(0, PREFIX.length) === PREFIX && /\s/.test(t) && root.SQ1) {
       var whole = detect(text);
-      var first = out[0];
-      var firstOk = first && first.start === text.indexOf(PREFIX) && decodes(first.key);
+      var firstOk = out[0] && out[0].start === text.indexOf(PREFIX);
       if (whole && !firstOk && decodes(whole)) return [{ start: 0, end: text.length, key: whole, raw: t }];
     }
     return out;
+  }
+
+  // The tune written at text[at, end), or null.
+  function tuneAt(text, at, end) {
+    var raw = text.slice(at, end);
+    var key = tokenKey(raw);
+    var cut = TRAILING.test(raw) ? tokenKey(raw.slice(0, -1)) : null;
+    var whole = key && { start: at, end: end, key: key, raw: raw };
+    var shorter = cut && { start: at, end: end - 1, key: cut, raw: raw.slice(0, -1) };
+    if (!root.SQ1) { // not known yet which decodes
+      if (whole && shorter) whole.alt = cut;
+      return whole || shorter;
+    }
+    if (whole && decodes(key)) return whole;
+    return shorter && decodes(cut) ? shorter : null;
   }
 
   function decodes(key) {
@@ -166,7 +192,10 @@
     // Any hit in the running order: the main pattern can be empty while the
     // arrangement's other patterns play.
     var drums = !!song.drums && SQ1.drumEvents(song, steps).length > 0;
-    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voiceCount(song), drums: drums, loop: !!song.loop,
+    // meshseq 0.11: a pass under a second isn't looped, even with the loop bit.
+    var canLoop = SQ1.loops ? SQ1.loops(Object.assign({}, song, { loop: true })) : true;
+    return { seconds: steps / spq * 60 / bpm, bpm: bpm, voices: voiceCount(song), drums: drums,
+      loop: SQ1.loops ? SQ1.loops(song) : !!song.loop, canLoop: canLoop,
       message: song.message ? String(song.message) : '' };
   }
 
@@ -251,8 +280,9 @@
   }
 
   function loopOn(key) {
-    if (loopPref.has(key)) return loopPref.get(key);
     var d = cache.get(key);
+    if (d && d.info && !d.info.canLoop) return false;
+    if (loopPref.has(key)) return loopPref.get(key);
     return !!(d && d.info && d.info.loop);
   }
 
@@ -270,7 +300,7 @@
     var out = '';
     var pos = 0;
     for (var i = 0; i < tunes.length; i++) {
-      var player = playerHtml(tunes[i].key, tunes[i].raw);
+      var player = playerHtml(tunes[i].key, tunes[i].raw, tunes[i].alt);
       if (!player) continue; // doesn't decode: stays part of the text around it
       out += around(fmt, text.slice(pos, tunes[i].start)) + player;
       pos = tunes[i].end;
@@ -284,21 +314,22 @@
   }
 
   // One tune's player; null when it is known not to decode.
-  function playerHtml(key, raw) {
+  function playerHtml(key, raw, alt) {
     var d = decoded(key);
     if (d && d.error) return null;
     if (!d) load(); else paintSoon();
     var playing = !!(active && active.key === key);
     var loop = loopOn(key);
     var open = textOpen.has(key);
-    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '" data-sq1-raw="' + esc(raw) + '">' +
+    return '<div class="sq1-player' + (playing ? ' sq1-playing' : '') + (d ? '' : ' sq1-loading') + '" data-sq1="' + esc(key) + '" data-sq1-raw="' + esc(raw) + '"' +
+      (alt ? ' data-sq1-alt="' + esc(alt) + '"' : '') + '>' +
       '<div class="sq1-row">' +
         '<button type="button" class="sq1-btn sq1-toggle" data-sq1-action="toggle" aria-pressed="' + playing + '"' +
           (d ? '' : ' disabled') + ' aria-label="' + (playing ? 'Stop tune' : 'Play tune') + '">' + (playing ? ICON_STOP : ICON_PLAY) + '</button>' +
         '<span class="sq1-title">' + ICON_TUNE + ' Tune</span>' +
         '<span class="sq1-info">' + (d ? esc(infoText(d.info)) : 'loading…') + '</span>' +
         '<button type="button" class="sq1-btn sq1-loop" data-sq1-action="loop" aria-pressed="' + loop + '"' +
-          (d ? '' : ' disabled') + ' title="Play it again when it ends">Loop</button>' +
+          (d && d.info.canLoop ? '' : ' disabled') + ' title="' + loopTitle(d) + '">Loop</button>' +
         '<button type="button" class="sq1-btn sq1-text-btn" data-sq1-action="text" aria-expanded="' + open + '"' +
           ' title="Show the sq1: text, to copy and send it again">Text</button>' +
       '</div>' +
@@ -310,6 +341,10 @@
         '<button type="button" class="sq1-btn sq1-copy" data-sq1-action="copy">Copy</button>' +
       '</div>' +
       '</div>';
+  }
+
+  function loopTitle(d) {
+    return d && !d.info.canLoop ? 'Too short to loop (under a second)' : 'Play it again when it ends';
   }
 
   // The instruments under the strip, each in its row's colour.
@@ -343,7 +378,9 @@
     for (var i = 0; i < tunes.length; i++) {
       if (root.SQ1 && !decodes(tunes[i].key)) continue;
       out += text.slice(pos, tunes[i].start) + '[Tune]';
-      pos = tunes[i].end;
+      // Not known yet whether a final . , ) ! ? : or " is the tune's or typed after
+      // it: usually typed after it, so it stays text.
+      pos = tunes[i].alt ? tunes[i].end - 1 : tunes[i].end;
     }
     return out + text.slice(pos);
   }
@@ -499,6 +536,15 @@
       var key = el.getAttribute('data-sq1');
       var d = decoded(key);
       if (d && d.error) {
+        // Before the player loaded: a tune ending in . , ) ! ? : or " plays without it.
+        var alt = el.getAttribute('data-sq1-alt');
+        var raw = el.getAttribute('data-sq1-raw') || key;
+        var ad = alt ? decoded(alt) : null;
+        if (ad && !ad.error) {
+          el.insertAdjacentHTML('afterend', '<span class="sq1-around">' + esc(raw.slice(-1)) + '</span>');
+          el.outerHTML = playerHtml(alt, raw.slice(0, -1));
+          continue;
+        }
         var code = doc.createElement('span');
         code.textContent = el.getAttribute('data-sq1-raw') || key;
         el.replaceWith(code);
@@ -517,7 +563,8 @@
         btn.setAttribute('aria-label', playing ? 'Stop tune' : 'Play tune');
       }
       if (loopBtn) {
-        loopBtn.disabled = !d;
+        loopBtn.disabled = !d || !d.info.canLoop;
+        loopBtn.title = loopTitle(d);
         loopBtn.setAttribute('aria-pressed', String(loopOn(key)));
       }
       if (info && d) info.textContent = infoText(d.info);
@@ -763,6 +810,7 @@
     // Tests
     _infoOf: infoOf,
     _formatLength: formatLength,
+    _cleanText: cleanText,
     _rollOf: rollOf,
     _gmName: gmName,
     _drawRoll: drawRoll,
@@ -771,6 +819,7 @@
     _cacheSize: function () { return cache.size; },
     _reset: function () { stop(); cache.clear(); loopPref.clear(); textOpen.clear(); loading = null; ctx = null; },
     MAX_LEN: MAX_LEN,
+    MAX_TUNES: MAX_TUNES,
     CACHE_MAX: CACHE_MAX,
     VENDOR_DIR: VENDOR_DIR,
   };
