@@ -35,6 +35,7 @@ function test(name, fn) {
 function sandbox(extra) {
   const listeners = {};
   const intervals = [];
+  const frames = { pending: new Map(), next: 1, cancelled: 0 };
   const calls = { play: [], stop: [], fit: 0 };
   const clock = { t: 0 }; // every fake AudioContext reads this time
   class FakeAudioContext {
@@ -50,6 +51,8 @@ function sandbox(extra) {
     setInterval: (fn) => { intervals.push(fn); return intervals.length; },
     clearInterval: (id) => { intervals[id - 1] = null; },
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+    requestAnimationFrame: (fn) => { const id = frames.next++; frames.pending.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => { if (frames.pending.delete(id)) frames.cancelled++; },
   };
   Object.assign(ctx, extra || {});
   ctx.window = ctx;
@@ -64,7 +67,8 @@ function sandbox(extra) {
   SQ1.play = (ac, song, out, when) => { calls.play.push({ out: out.id, when }); return (when || 0) + 3; };
   SQ1.stop = (out) => { calls.stop.push(out.id); };
   vm.runInContext(SRC, ctx);
-  return { ctx, MS: ctx.MeshSeq, SQ1, calls, intervals, clock, fire: (t) => (listeners[t] || []).forEach((f) => f({})) };
+  const runFrames = () => { const due = [...frames.pending.values()]; frames.pending.clear(); due.forEach((f) => f(0)); };
+  return { ctx, MS: ctx.MeshSeq, SQ1, calls, intervals, clock, frames, runFrames, fire: (t) => (listeners[t] || []).forEach((f) => f({})) };
 }
 
 function rejectText(SQ1, hex) {
@@ -350,6 +354,134 @@ test('without the player loaded: the player shows loading, disabled', () => {
   assert.ok(h.includes('sq1-loading') && h.includes('loading…') && h.includes('disabled'), h);
 });
 
+
+// ── the notes strip: what each voice plays, and its instrument ────────────────
+
+test('the strip has a row per voice the info line counts, chord groups as one row', () => {
+  const { MS, SQ1 } = sandbox();
+  for (const v of TUNES) {
+    const key = MS.detect(v.text);
+    if (!key) continue;
+    let song;
+    try { song = SQ1.decodeText(key); } catch (_) { continue; }
+    const roll = MS._rollOf(SQ1, song);
+    const info = MS._infoOf(SQ1, song);
+    assert.strictEqual(roll.rows.length, info.voices, v.name + ': rows');
+    assert.ok(roll.rows.every((r) => r.notes.length > 0), v.name + ': an empty row');
+    assert.strictEqual(roll.steps, SQ1.songLength(song), v.name + ': length');
+    const hits = new Set(song.drums ? SQ1.drumEvents(song, roll.steps).map((e) => e[0]) : []);
+    assert.deepStrictEqual(roll.drums, [...hits].sort((a, b) => a - b), v.name + ': drum steps');
+  }
+});
+
+test('a voice group is one row holding all its voices\' notes, marked as chords', () => {
+  const { MS, SQ1 } = sandbox();
+  const song = SQ1.decodeText(MS.detect(TUNES.find((x) => x.name === 'extension 6: voice groups').text));
+  const roll = MS._rollOf(SQ1, song);
+  const group = song.groups.find((ks) => ks.filter((k) => song.parts[k].notes.length).length > 1);
+  const row = roll.rows.find((r) => r.chords);
+  assert.ok(row, 'no chord row');
+  assert.strictEqual(row.notes.length, group.reduce((n, k) => n + song.parts[k].notes.length, 0));
+  assert.strictEqual(row.name, MS._gmName(song.parts[group[0]].voice));
+});
+
+test('each row is named by its General MIDI instrument', () => {
+  const { MS, SQ1 } = sandbox();
+  assert.strictEqual(MS._gmName(0), 'acoustic grand piano');
+  assert.strictEqual(MS._gmName(38), 'synth bass 1');
+  assert.strictEqual(MS._gmName(127), 'gunshot');
+  assert.strictEqual(MS._gmName(128 + 38), 'synth bass 1', 'a program over 127 wraps, as the player masks it');
+  assert.strictEqual(MS._gmName('x'), 'acoustic grand piano');
+  const song = SQ1.decodeText(MS.detect(RINGTONE));
+  const roll = MS._rollOf(SQ1, song);
+  const voiced = song.parts.filter((p) => p.notes.length);
+  assert.deepStrictEqual(roll.rows.map((r) => r.name), voiced.map((p) => MS._gmName(p.voice)));
+});
+
+test('the player carries the strip and names its instruments, each in its row\'s colour', () => {
+  const { MS, SQ1 } = sandbox();
+  const h = MS.html(TRAVELER);
+  const roll = MS._rollOf(SQ1, SQ1.decodeText(MS.detect(TRAVELER)));
+  assert.ok(/<div class="sq1-roll"><canvas aria-hidden="true"><\/canvas><i class="sq1-head" hidden><\/i><\/div>/.test(h), 'no strip');
+  const names = [...h.matchAll(/<span class="sq1-voice"[^>]*--vc: var\(--sq1-voice-(\d+)\)">([^<]*)<\/span>/g)];
+  assert.deepStrictEqual(names.map((m) => m[2]), [...roll.rows].map((r) => r.name + (r.chords ? ' (chords)' : '')));
+  assert.deepStrictEqual(names.map((m) => m[1]), [...roll.rows].map((r, i) => String(i + 1)));
+  assert.ok(names.length >= 2);
+  assert.ok(h.includes('<span class="sq1-voice sq1-voice-drums">drums</span>'), 'no drums');
+  assert.ok(!MS.html(RINGTONE).includes('sq1-voice-drums') || MS._rollOf(SQ1, SQ1.decodeText(MS.detect(RINGTONE))).drums.length);
+});
+
+function fakeCanvas(width) {
+  const rects = [];
+  const g = {
+    fillStyle: '', globalAlpha: 1,
+    setTransform() {}, clearRect() {},
+    fillRect(x, y, w, h) { rects.push({ x, y, w, h, style: this.fillStyle }); },
+  };
+  return { clientWidth: width, width: 0, height: 0, style: {}, getContext: () => g, rects };
+}
+const COLORS = { voices: ['v1', 'v2', 'v3'], drums: 'dr', grid: 'gr' };
+
+test('drawing: a block per note in its row\'s colour, a tick per drum step, bar lines', () => {
+  const { MS, SQ1 } = sandbox();
+  const song = SQ1.decodeText(MS.detect(TRAVELER));
+  const roll = MS._rollOf(SQ1, song);
+  assert.ok(roll.rows.length >= 2 && roll.drums.length > 0, 'pick a tune with two voices and drums');
+  const c = fakeCanvas(300);
+  assert.strictEqual(MS._drawRoll(c, roll, COLORS, 1), true);
+  roll.rows.forEach((r, i) => {
+    assert.strictEqual(c.rects.filter((x) => x.style === COLORS.voices[i % 3]).length, r.notes.length, 'row ' + i);
+  });
+  assert.strictEqual(c.rects.filter((x) => x.style === 'dr').length, roll.drums.length);
+  assert.ok(c.rects.some((x) => x.style === 'gr'), 'no bar lines');
+  assert.ok(c.rects.every((x) => x.x >= 0 && x.x + x.w <= 300.5), 'drawn past the edge');
+  assert.strictEqual(c.width, 300);
+  assert.ok(c.height > 0 && c.style.height, 'no height');
+});
+
+test('drawing: a row shows the melody, each note at its pitch (higher is higher up)', () => {
+  const { MS, SQ1 } = sandbox();
+  const roll = MS._rollOf(SQ1, SQ1.decodeText(MS.detect(RINGTONE)));
+  const c = fakeCanvas(300);
+  MS._drawRoll(c, roll, COLORS, 1);
+  const notes = roll.rows[0].notes;
+  const blocks = c.rects.filter((x) => x.style === 'v1');
+  assert.strictEqual(blocks.length, notes.length);
+  const hi = notes.reduce((m, n, i) => (n.p > notes[m].p ? i : m), 0);
+  const lo = notes.reduce((m, n, i) => (n.p < notes[m].p ? i : m), 0);
+  assert.ok(notes[hi].p > notes[lo].p, 'pick a tune with a melody');
+  assert.ok(blocks[hi].y < blocks[lo].y, 'the highest note is not above the lowest');
+  notes.forEach((n, i) => { if (n.p === notes[hi].p) assert.strictEqual(blocks[i].y, blocks[hi].y); });
+});
+
+test('drawing: only again when the width or the tune changes; hi-dpi sized', () => {
+  const { MS, SQ1 } = sandbox();
+  const roll = MS._rollOf(SQ1, SQ1.decodeText(MS.detect(RINGTONE)));
+  const c = fakeCanvas(200);
+  assert.strictEqual(MS._drawRoll(c, roll, COLORS, 2), true);
+  assert.strictEqual(c.width, 400, 'not sized for the pixel ratio');
+  const n = c.rects.length;
+  assert.strictEqual(MS._drawRoll(c, roll, COLORS, 2), false);
+  assert.strictEqual(c.rects.length, n, 'redrew the same thing');
+  c.clientWidth = 250;
+  assert.strictEqual(MS._drawRoll(c, roll, COLORS, 2), true);
+  assert.strictEqual(MS._drawRoll(c, MS._rollOf(SQ1, SQ1.decodeText(MS.detect(TRAVELER))), COLORS, 2), true);
+  const hidden = fakeCanvas(0);
+  assert.strictEqual(MS._drawRoll(hidden, roll, COLORS, 1), false, 'drew while not laid out');
+});
+
+test('the playhead\'s place: through the pass that is sounding, clamped', () => {
+  const { MS } = sandbox();
+  const f = MS._headFraction;
+  assert.strictEqual(f(1, [[1, 4]]), 0);
+  assert.strictEqual(f(2.5, [[1, 4]]), 0.5);
+  assert.strictEqual(f(0.2, [[1, 4]]), 0, 'before the start');
+  assert.strictEqual(f(9, [[1, 4]]), 1, 'past the end');
+  assert.strictEqual(f(5.5, [[1, 4], [4, 7]]), 0.5, 'the second pass');
+  assert.strictEqual(f(3, [[1, 4], [4, 7]]), 2 / 3, 'still the first pass');
+  assert.strictEqual(f(3, []), 0);
+});
+
 (async () => {
   const atests = [];
   function atest(name, fn) { atests.push([name, fn]); }
@@ -377,6 +509,47 @@ test('without the player loaded: the player shows loading, disabled', () => {
     s.fire('hashchange');
     assert.strictEqual(s.MS.playingKey(), null);
     assert.strictEqual(s.calls.stop.length, 1);
+  });
+
+  atest('the playhead moves on animation frames only while a tune plays', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    assert.strictEqual(s.frames.pending.size, 0, 'a frame before any tune');
+    await s.MS.toggle(key);
+    assert.strictEqual(s.frames.pending.size, 1, 'no frame while playing');
+    s.runFrames();
+    s.runFrames();
+    assert.strictEqual(s.frames.pending.size, 1, 'frames piled up');
+    await s.MS.toggle(s.MS.detect(TRAVELER)); // another tune: still one loop
+    assert.strictEqual(s.frames.pending.size, 1, 'two loops for two tunes');
+    s.MS.stop();
+    assert.strictEqual(s.frames.pending.size, 0, 'Stop left a frame');
+    s.runFrames();
+    assert.strictEqual(s.frames.pending.size, 0);
+  });
+
+  atest('the playhead stops at the end, and on navigation', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    await s.MS.toggle(key);
+    s.clock.t = 3.1;
+    s.intervals[0]();
+    assert.strictEqual(s.frames.pending.size, 0, 'left running at the end');
+    await s.MS.toggle(key);
+    s.fire('hashchange');
+    assert.strictEqual(s.frames.pending.size, 0, 'left running after navigation');
+  });
+
+  atest('the passes the playhead follows: the first from its start, each loop pass, the last two kept', async () => {
+    const s = sandbox();
+    const key = s.MS.detect(RINGTONE);
+    s.MS.setLoop(key, true);
+    await s.MS.toggle(key);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(s.MS._passes())), [[0.05, 3]]); // SQ1.play starts 0.05 s ahead; the fake ends at 3
+    for (const t of [1.1, 4.1, 7.1]) { s.clock.t = t; s.intervals[0](); }
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(s.MS._passes())), [[6, 9], [9, 12]]);
+    s.MS.stop();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(s.MS._passes())), []);
   });
 
   atest('a tune that does not loop stops at its end; Loop plays it again', async () => {

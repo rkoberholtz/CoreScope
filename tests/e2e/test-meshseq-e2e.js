@@ -65,6 +65,24 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const msg = Array.from(document.querySelectorAll('.ch-msg')).find((m) => m.querySelector('.ch-msg-sender').textContent.trim() === who);
     msg.querySelector('.sq1-player [data-sq1-action="' + act + '"]').click();
   }, { who: sender, act: action });
+  // The strip of the player in el (a selector, or a sender's message): painted pixels, instruments, playhead.
+  const stripOf = (sender, sel) => page.evaluate(({ who, sel }) => {
+    const root = sel ? document.querySelector(sel)
+      : Array.from(document.querySelectorAll('.ch-msg')).find((m) => m.querySelector('.ch-msg-sender').textContent.trim() === who);
+    const p = root && root.querySelector('.sq1-player');
+    const c = p && p.querySelector('.sq1-roll canvas');
+    if (!c || !c.width) return { drawn: 0 };
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let drawn = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] > 0) drawn++;
+    const head = p.querySelector('.sq1-head');
+    return {
+      drawn, width: c.width, cssWidth: c.clientWidth,
+      voices: Array.from(p.querySelectorAll('.sq1-voice')).map((v) => v.textContent),
+      dot: getComputedStyle(p.querySelector('.sq1-voice'), '::before').backgroundColor,
+      head: head.hidden ? null : head.style.transform,
+    };
+  }, { who: sender, sel: sel || null });
 
   await step('a channel without tunes never loads the player', async () => {
     await page.goto(BASE + '/#/channels/' + encodeURIComponent('#wardriving'), { waitUntil: 'domcontentloaded' });
@@ -169,6 +187,19 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(dave && !dave.player && dave.bubble === 'plain text next to the tunes', JSON.stringify(dave));
   });
 
+  await step('each player shows its notes as a strip and names its instruments', async () => {
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.sq1-roll canvas')).every((c) => c.width > 0), null, { timeout: 5000 });
+    const frank = await stripOf('Frank');
+    assert(frank.drawn > 200 && frank.width >= frank.cssWidth, JSON.stringify(frank));
+    assert(JSON.stringify(frank.voices) === JSON.stringify(['slap bass 2', 'nylon guitar', 'drums']), JSON.stringify(frank.voices));
+    assert(frank.dot && frank.dot !== 'rgba(0, 0, 0, 0)', 'no colour dot: ' + frank.dot);
+    assert(frank.head === null, 'a playhead before playing');
+    const eve = await stripOf('Eve');
+    assert(eve.drawn > 0 && JSON.stringify(eve.voices) === JSON.stringify(['sawtooth lead']), JSON.stringify(eve));
+    const liam = await stripOf('Liam');
+    assert(liam.voices.includes('electric piano 1 (chords)') && liam.voices.length === 4, JSON.stringify(liam.voices));
+  });
+
   await step('Play starts the tune: real audio running, the button shows Stop', async () => {
     await click('Eve', 'toggle');
     await page.waitForFunction(() => window.__sq1.play > 0, null, { timeout: 5000 });
@@ -191,6 +222,17 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     await page.waitForTimeout(500);
     const frank = await playerOf('Frank');
     assert(frank.playing && frank.label === 'Stop tune', JSON.stringify(frank));
+    assert((await stripOf('Frank')).drawn > 200, 'the redrawn strip is blank');
+  });
+
+  await step('while a tune plays its playhead moves across the strip; only on that player', async () => {
+    const a = await stripOf('Frank');
+    await page.waitForTimeout(400);
+    const b = await stripOf('Frank');
+    assert(a.head && b.head && a.head !== b.head, 'the playhead did not move: ' + a.head + ' / ' + b.head);
+    const x = (t) => Number(/translateX\((\d+)px\)/.exec(t)[1]);
+    assert(x(b.head) > x(a.head) && x(b.head) <= b.cssWidth, a.head + ' → ' + b.head);
+    assert((await stripOf('Eve')).head === null, 'a playhead on a tune that is not playing');
   });
 
   await step('Loop toggles, and Stop stops', async () => {
@@ -199,6 +241,8 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     await click('Frank', 'toggle');
     assert(!(await playerOf('Frank')).playing);
     assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
+    await page.waitForTimeout(100);
+    assert((await stripOf('Frank')).head === null, 'the playhead stayed after Stop');
   });
 
   await step('a click on a player does not open the sender or change the page', async () => {
@@ -229,6 +273,8 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent, info: el.querySelector('.sq1-info').textContent,
       hidden: el.querySelector('.sq1-text').hidden }));
     assert(/Eve:/.test(d.text) && d.info === '0:03 · 115 bpm · 1 voice' && d.hidden === true, JSON.stringify(d));
+    const strip = await stripOf(null, '.detail-message');
+    assert(strip.drawn > 0 && JSON.stringify(strip.voices) === JSON.stringify(['sawtooth lead']), 'no strip in the detail pane: ' + JSON.stringify(strip));
     await page.click('.detail-message .sq1-text-btn');
     assert(await page.$eval('.detail-message .sq1-text', (el) => !el.hidden), 'Text did not open in the detail pane');
     await page.click('.detail-message .sq1-toggle');

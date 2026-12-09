@@ -112,6 +112,16 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const s = await state();
     assert(s.cards.length === 1 && s.cards[0].sender === 'Eve' && s.cards[0].playing, JSON.stringify(s));
     assert(s.passes === 1 && s.audio === 'running', JSON.stringify(s));
+    // the card's player shows the tune's notes, its instrument and a moving playhead
+    await page.waitForFunction(() => { const c = document.querySelector('#liveMedia .sq1-roll canvas'); return c && c.width > 0; }, null, { timeout: 5000 });
+    const strip = await page.$eval('#liveMedia .sq1-player', (p) => {
+      const c = p.querySelector('.sq1-roll canvas');
+      const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let drawn = 0;
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 0) drawn++;
+      return { drawn, fits: c.clientWidth <= p.clientWidth, voices: p.querySelector('.sq1-voices').textContent, head: !p.querySelector('.sq1-head').hidden };
+    });
+    assert(strip.drawn > 0 && strip.fits && strip.voices === 'sawtooth lead' && strip.head, JSON.stringify(strip));
   });
 
   await step('the next tune and a resend of the first queue, and play in turn, each once', async () => {

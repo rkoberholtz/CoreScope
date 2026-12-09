@@ -253,6 +253,7 @@ test('on: a tune gets a card and plays by itself; its other observations add not
   assert.strictEqual(s.calls.play.length, 1, 'did not play once');
   assert.strictEqual(s.MS.playingKey(), s.MS.detect(RINGTONE));
   assert.ok(s.cards()[0].html.includes('data-sq1="' + s.MS.detect(RINGTONE).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'), 'card has no player for it');
+  assert.ok(/class="sq1-roll"><canvas/.test(s.cards()[0].html) && s.cards()[0].html.includes('sawtooth lead'), 'card has no notes strip');
 });
 
 test('tunes queue and play one after another, each once, and every send plays', async () => {
