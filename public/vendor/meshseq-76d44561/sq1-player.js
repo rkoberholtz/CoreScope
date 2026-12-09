@@ -11,7 +11,7 @@
  *                                                            //   that its loudest moment won't distort (renders it
  *                                                            //   silently first; a fraction of a second)
  *   const end = SQ1.play(ctx, song, out);                    // starts one pass, returns its end time
- *   // play(ctx, song, out, when): call again at `end` with the same `out` to loop; SQ1.stop(out) stops.
+ *   // play(ctx, song, out, when): call again at `end` with the same `out` to loop (when SQ1.loops(song)); SQ1.stop(out) stops.
  *   // Notes are rendered about 1.5 s ahead, off the real-time audio thread, so busy songs play smoothly on
  *   //   phones. play(ctx, song, out, when, { live: true }) synthesizes every note in real time instead.
  *   // Pasted text is cleaned first (curly quotes, "…", spaces and line breaks), see SQ1.cleanText.
@@ -20,16 +20,18 @@
  * instruments, so they all sound different from each other, plus a synthesized 8-sound kit. Instrument numbers are requests, not promises: a client may render them with real
  * samples, a simpler synth, or plain beeps. Pitches, timing and drum hits must be played as written.
  *
- * Format spec: sq1-format.md. Same bytes as the meshseq composer and meshseq.py.
+ * Format spec: SPEC.md in the meshseq repo. Same bytes as the meshseq composer and meshseq.py.
+ * Chat apps: SQ1.findSequences(message) finds the sequences in a message; SQ1.unwrapDatagram reads a 0x0180 datagram.
  */
 (function (root) {
 "use strict";
 const DUR = [1, 2, 3, 4, 6, 8, 12, 16];
+const VERSION = "0.11.0"; // this player's release (a pinned copy: cdn.jsdelivr.net/gh/gurton-thego/meshseq@v0.11.0/site/sq1-player.js)
 const PREFIX = "sq1:", DEFAULT_VOICE = 81;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------------------------------------------------------------- codec
-// sq1, revision 4: up to two voices (one note at a time each) plus looping drums.
+// sq1, revision 4: the core (two voices and looping drums) and extension blocks (SPEC.md has all ten types).
 // Header: [rev<<4 | grid steps per beat] [tempo - 40] [parts]
 //   parts bit 0 voice 1, bit 1 voice 2, bit 2 drums, bit 3 a bar-length byte follows the header,
 //   bit 4 extension blocks follow the drums, bits 5-6 drum pattern length in bars minus 1 (1-4 bars),
@@ -42,7 +44,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 //   repeat, long (3 bytes, second byte's top bit 1): copy 2-513 events from 1-512 events back
 // Drums: [sound mask] then, per sound in the mask, a step bitmap (step k = bit k%8 of byte k/8)
 // Extensions (only when bit 4 is set): blocks of [type] [length, same 1-2 byte form as a voice count] [data] to the end.
-//   A player skips any type it doesn't know. Type 1, drum arrangement: [K extra patterns, 1-7], then each
+//   A player skips any type it doesn't know. Type 1, drum arrangement: [K extra patterns, 0-7], then each
 //   pattern as [sound mask][bitmaps], then the running order to the end of the block, one byte per run:
 //   pattern index (0 = the main pattern) << 5 | (run length - 1). The order loops for the length of the sequence.
 //   Type 2, more voices: [mask, bit k = voice k + 3 is present], then each present voice exactly like a core voice.
@@ -51,7 +53,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 //   Type 4, soft drum hits: groups of [pattern index] [sound mask] [a step bitmap per sound]; a set bit makes that
 //   hit soft (10 dB below full). Hits that aren't marked play at full, as they would for a player without it.
 const REV = 4, SPAN = 29, REP = 30, TIE = 31, SHORT_DIST = 64, SHORT_REP = 17, MAXDIST = 512, MAXREP = 513, MAXBYTES = 16383;
-const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, EXT_FAST = 10, FAST_MS = 20, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
+const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, EXT_FAST = 10, FAST_MS = 20, FAST_MIN = 10, EXT_LAST = 10, MAX_SECONDS = 600, MIN_LOOP_SECONDS = 1, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
 // part levels 0-15: 15 is full, each step below is 2 dB quieter. Soft drum hits play 10 dB below full.
 const FULL_LEVEL = 15, SOFT_GAIN = Math.pow(10, -10 / 20);
 const levelGain = (L) => L == null || L >= FULL_LEVEL ? 1 : Math.pow(10, -(FULL_LEVEL - Math.max(0, L)) * 2 / 20);
@@ -253,6 +255,8 @@ function softBytes(index, hits, soft, P) {
   return mask ? [index, ...patternBytes(marked, mask, P)] : [];
 }
 function encodeSong(song) {
+  if (!(Number.isInteger(song.spq) && song.spq >= 1 && song.spq <= 15)) throw new Error("the grid must be 1 to 15 steps per quarter note.");
+  for (const v of song.parts) if (v.notes.length && !(Number.isInteger(v.base) && v.base >= 0 && v.base <= 128 - SPAN)) throw new Error("a voice's lowest note must be 0 to 99.");
   const voices = song.parts.map((v) => { const ev = voiceEvents(v); return { v, ev, ...packVoice(ev) }; });
   const bar = clamp(Math.round(barSteps(song)), 1, 255), plan = drumPlan(song);
   const arr = plan && plainOrder(plan, Math.max(...song.parts.map(voiceLength)));
@@ -282,7 +286,7 @@ function encodeSong(song) {
       groupData.push(m & 0xFF, m >> 8);
       // fast arp (type 10): the group's lowest voice and the step time in ms
       const f = ks.map((k) => song.parts[k]).find((v) => v && v.fast);
-      if (f) { fastData.push(Math.log2(m & -m), Math.max(1, Math.min(255, Math.round(+f.fast || FAST_MS)))); for (let k = 0; k < MAXVOICES; k++) if (m & (1 << k)) fastVoices.add(k); }
+      if (f) { fastData.push(Math.log2(m & -m), Math.max(FAST_MIN, Math.min(255, Math.round(+f.fast || FAST_MS)))); for (let k = 0; k < MAXVOICES; k++) if (m & (1 << k)) fastVoices.add(k); }
     }
   }
   const msgData = song.message ? [...utf8Encode(cleanMessage(song.message))] : []; // a message (type 7)
@@ -349,7 +353,7 @@ function swungStep(song, st, lead = leadOf(song)) {
 // spaces, other control characters and the direction overrides that could make it display misleadingly are dropped,
 // runs of spaces become one, and it's trimmed and cut to MESSAGE_MAX characters (code points)
 function cleanMessage(t) {
-  const s = String(t || "").replace(/[\t\n\r\v\f\u2028\u2029]/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+  const s = String(t || "").replace(/[\t\n\r\v\f\u2028\u2029]/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .replace(/ {2,}/g, " ").trim();
   return [...s].slice(0, MESSAGE_MAX).join("").trim();
 }
@@ -438,7 +442,10 @@ function mixOf(song) {
   });
   return { bus: parts > 2 ? Math.sqrt(2 / parts) : 1, share };
 }
-function decodeBytes(b) {
+// decoding is strict about what a sender could only have produced by damage or by mistake: bytes after a core-only
+// sequence, a known block twice, more than 7 extra patterns, nothing to play, or more than MAX_SECONDS of it. `own`
+// (an editor reading back its own work in progress) skips the last two
+function decodeBytes(b, own = false) {
   b = Uint8Array.from(b);
   if (b.length < 3) throw new Error("that's too short to be a sequence.");
   const rev = b[0] >> 4, spq = b[0] & 0x0F;
@@ -504,18 +511,22 @@ function decodeBytes(b) {
     }
   };
   if (b[2] & 4) readPattern(song.drums.hits);
+  if (!(b[2] & 16) && i < b.length) throw new Error("this sequence has extra bytes after its end, so it may have been changed or damaged.");
   if (b[2] & 16) {
+    const seen = new Set(); // each known block type once
     const pendLevels = {}, pendSoft = {}, pendGroups = []; let pendGlide = 0; const pendFast = []; // applied after every block is read: blocks may come in any order
     while (i < b.length) {
       need(2);
       const type = b[i++];
+      if (type >= 1 && type <= EXT_LAST) { if (seen.has(type)) throw new Error("this sequence has a part twice (a repeated block), so it may be damaged."); seen.add(type); }
       let n = b[i++];
       if (n & 0x80) { need(1); if (b[i] & 0x80) throw new Error(DAMAGED_COUNT); n = (n & 0x7F) | (b[i++] << 7); }
       need(n);
       const end = i + n;
       const bounded = (fn) => { const keep = b; b = b.subarray(0, end); try { fn(); } finally { b = keep; } };
       if (type === EXT_ARRANGE && n) {
-        const K = Math.min(b[i++], MAXPATS - 1), extra = [];
+        const K = b[i++], extra = [];
+        if (K > MAXPATS - 1) throw new Error("this sequence names more than 8 drum patterns, so it may be damaged.");
         bounded(() => { for (let j = 0; j < K; j++) { const h = emptyHits(); readPattern(h); extra.push(h); } });
         const order = [];
         for (; i < end; i++) { const x = b[i] >> 5, run = (b[i] & 31) + 1; for (let r = 0; r < run; r++) order.push(x <= K ? x : 0); }
@@ -564,7 +575,7 @@ function decodeBytes(b) {
     if (groups.length) song.groups = groups;
     song.parts.forEach((v, k) => { if (pendGlide & (1 << k) && v.notes.length) v.glide = true; }); // glide (type 9)
     // fast arp (type 10): on the group that holds the voice it names (kept on the group's first voice); else ignored
-    for (const [k, ms] of pendFast) { const g = groups.find((ks) => ks.includes(k)); if (g && !song.parts[g[0]].fast) song.parts[g[0]].fast = ms || FAST_MS; }
+    for (const [k, ms] of pendFast) { const g = groups.find((ks) => ks.includes(k)); if (g && !song.parts[g[0]].fast) song.parts[g[0]].fast = Math.max(FAST_MIN, ms || FAST_MS); } // 1-9 ms play as 10
     for (const [j, h] of Object.entries(pendSoft)) {
       const pat = +j === 0 ? song.drums.hits : song.drums.extra[+j - 1];
       if (!pat) continue; // a pattern that doesn't exist
@@ -573,8 +584,17 @@ function decodeBytes(b) {
       else { while (song.drums.extraSoft.length < +j) song.drums.extraSoft.push(emptyHits()); song.drums.extraSoft[+j - 1] = soft; }
     }
   }
+  if (!own) {
+    const L = songLength(song);
+    if (!L) throw new Error("this sequence has no notes or drum hits to play.");
+    if (L * 60 / song.bpm / song.spq > MAX_SECONDS) throw new Error(`this sequence runs over ${MAX_SECONDS / 60} minutes, which players refuse, so it may be damaged.`);
+  }
   return song;
 }
+// a pass's length in seconds, and whether a player should loop it: the loop bit, on a pass of a second or more (a
+// shorter one plays once: looping it would be a buzz, not music)
+const passSeconds = (song) => songLength(song) * 60 / song.bpm / song.spq;
+const loops = (song) => !!song.loop && passSeconds(song) >= MIN_LOOP_SECONDS;
 
 function fold(p, base) { while (p < base) p += 12; while (p >= base + SPAN) p -= 12; return p; }
 
@@ -611,15 +631,66 @@ function b91decode(text) {
 }
 
 function encodeText(song) { return PREFIX + b91encode(encodeSong(song).bytes); }
+
+// ---------------------------------------------------------------- datagram form
+// a MeshCore channel datagram (data type 0x0180): the envelope MCO Advanced uses (the sender's name, length first as
+// a varuint, then a format byte: 0x44, sq1 revision 4), then the send time (4 bytes, Unix seconds, little-endian; 0:
+// unknown), then the sq1 payload. the time keeps two sends of one song from looking like one packet to the mesh
+const DATAGRAM_TYPE = 0x0180, FORMAT_BYTE = 0x40 | REV, NAME_MAX_BYTES = 64, NAME_MAX = 32;
+// a sender name as players show it: cleaned like a message, cut to NAME_MAX characters
+function cleanName(t) { const s = cleanMessage(t); return [...s].slice(0, NAME_MAX).join("").trim(); }
+function wrapDatagram(payload, name = "", time = Date.now() / 1000) {
+  const n = utf8Encode(cleanName(name)), t = Math.floor(time) >>> 0;
+  const len = n.length < 128 ? [n.length] : [0x80 | (n.length & 0x7F), n.length >> 7];
+  return Uint8Array.from([...len, ...n, FORMAT_BYTE, t & 255, (t >>> 8) & 255, (t >>> 16) & 255, t >>> 24, ...payload]);
+}
+// { name, time, payload } from a datagram's application data; null when its format byte isn't sq1's (another app's
+// format: show a placeholder); throws for a damaged one
+function unwrapDatagram(data) {
+  const d = Uint8Array.from(data);
+  if (!d.length) throw new Error("an empty datagram.");
+  let n = d[0] & 0x7F, i = 1;
+  if (d[0] & 0x80) { if (d.length < 2 || d[1] & 0x80 || !d[1]) throw new Error("the datagram's name length is damaged."); n |= d[1] << 7; i = 2; }
+  if (n > NAME_MAX_BYTES) throw new Error("the datagram's sender name is too long, so it may be damaged.");
+  if (i + n >= d.length) throw new Error("the datagram is cut off.");
+  const fmt = d[i + n];
+  if (fmt >> 4 !== FORMAT_BYTE >> 4) return null;
+  const at = i + n + 1, payload = d.slice(at + 4);
+  if (d.length < at + 4 || !payload.length) throw new Error("the datagram is cut off.");
+  if (payload[0] >> 4 !== (fmt & 0x0F)) throw new Error("the datagram's format byte and its sequence name different revisions, so it may be damaged.");
+  return { name: cleanName(utf8Decode(d.slice(i, i + n))), time: (d[at] | d[at + 1] << 8 | d[at + 2] << 16 | d[at + 3] << 24) >>> 0, payload };
+}
 // text that went through a phone keyboard or a chat app: curly quotes and "…" go back to plain characters, and
 // spaces, line breaks and invisible characters (none of which basE91 uses) are dropped
 const DAMAGED_COUNT = "this sequence has a length over 16383 bytes, so it may be damaged."; // a count's second byte keeps its top bit clear
 const cleanText = (t) => String(t).replace(/[\u201C\u201D\u201E\u201F\u2033\u02BA]/g, '"').replace(/\u2026/g, "...")
   .replace(/[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200D\u2028-\u2029\u202F\u205F-\u2060\u3000\uFEFF]+/g, ""); // exactly the spec's list (meshseq.py's TEXT_DROP)
-function decodeText(text) {
+// the bytes of an sq1: text, which must be exactly what an encoder writes for them (canonical basE91): a character
+// added, dropped or changed at the end can't silently make different bytes
+function textBytes(text) {
   const s = cleanText(text);
   if (!s.startsWith(PREFIX)) throw new Error("an sq1 sequence starts with sq1:");
-  return decodeBytes(b91decode(s.slice(PREFIX.length)));
+  const body = s.slice(PREFIX.length), bytes = b91decode(body);
+  if (b91encode(bytes) !== body) throw new Error("this text has a character too many or too few, so it may have been cut or changed.");
+  return bytes;
+}
+function decodeText(text) { return decodeBytes(textBytes(text)); }
+// sq1 sequences in a chat message: each starts with sq1: at the message's start or after whitespace, and runs to the
+// next whitespace. one that doesn't decode is tried once more without a trailing . , ) ! ? : or " (a sentence's
+// punctuation); if neither decodes, it's left as text. returns [{ start, end, text, song }] (end exclusive)
+const TOKEN_SPACE = /[\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/;
+function findSequences(message) {
+  const out = [], m = String(message || ""), re = new RegExp(`(?:^|${TOKEN_SPACE.source})(${PREFIX}[^${TOKEN_SPACE.source.slice(1, -1)}]*)`, "g");
+  for (let r; (r = re.exec(m)); ) {
+    let t = r[1], start = r.index + r[0].length - t.length, song = null;
+    for (const cut of [0, 1]) {
+      if (cut && !/[.,)!?:"]$/.test(t)) break;
+      if (cut) t = t.slice(0, -1);
+      try { song = decodeText(t); break; } catch {}
+    }
+    if (song) out.push({ start, end: start + t.length, text: t, song });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- reference synth
@@ -1033,7 +1104,7 @@ const MASTER = 1.4;
 // out.trim turns the whole song down when it would otherwise reach the curve (see headroom / fit, below)
 function output(c, dest) {
   const out = c.createGain(), trim = c.createGain(), pre = c.createGain(), shaper = c.createWaveShaper();
-  out.gain.value = MASTER; pre.gain.value = 0.5; out.trim = trim;
+  out.gain.value = MASTER; pre.gain.value = 0.5; out.trim = trim; out.chain = [trim, pre, shaper];
   const n = 4096, curve = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const y = (i / (n - 1)) * 4 - 2, a = Math.abs(y); // the shaper's -1..1 input stands for -2..2
@@ -1049,15 +1120,23 @@ function output(c, dest) {
 // compressor, so a loud moment never makes the notes after it duck.
 //   const out = SQ1.output(ctx); await SQ1.fit(out, song); SQ1.play(ctx, song, out);
 const CEILING = 0.8; // where the output curve starts to bend, in the output's own units
+// rendered in slices (3 s, then 8 s at a time, each with 2 s of lead-in for notes still ringing), as the editor does,
+// so a long song never becomes one huge render
 async function peakOf(song, sampleRate = 16000) {
   const OAC = typeof OfflineAudioContext !== "undefined" ? OfflineAudioContext : typeof webkitOfflineAudioContext !== "undefined" ? webkitOfflineAudioContext : null;
   if (!OAC) return 0;
-  const secs = songLength(song) * 60 / song.bpm / song.spq + 2; // plus the last notes' release and the crash's tail
-  const oc = new OAC(1, Math.max(1, Math.ceil(secs * sampleRate)), sampleRate);
-  const o = oc.createGain(); o.gain.value = MASTER; o.connect(oc.destination);
-  play(oc, song, o, 0);
-  const data = (await oc.startRendering()).getChannelData(0);
-  let peak = 0; for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+  const stepSec = 60 / song.bpm / song.spq, total = songLength(song);
+  const secs = (swungStep(song, total) - swungStep(song, 0)) * stepSec + 2; // plus the last notes' release and the crash's tail
+  let peak = 0;
+  for (let a = 0; a < secs; ) {
+    const b = Math.min(secs, a ? a + 8 : 3), lead = a ? 2 : 0, len = b - a + lead;
+    const oc = new OAC(1, Math.max(1, Math.ceil(len * sampleRate)), sampleRate);
+    const o = oc.createGain(); o.gain.value = MASTER; o.connect(oc.destination);
+    play(oc, song, o, lead - a, { window: len }); // song time a - lead is this render's time 0
+    const data = (await oc.startRendering()).getChannelData(0);
+    for (let i = Math.floor(lead * sampleRate); i < data.length; i++) { const x = Math.abs(data[i]); if (x > peak) peak = x; }
+    a = b;
+  }
   return peak;
 }
 // measured at 16 kHz for speed, which reads the peak a little low, and drum noise differs each time: hence the margin
@@ -1079,7 +1158,9 @@ const CHUNK = 1; // seconds of music per offline render
 const PRE = 0.05; // each render starts this much before its first note, so voices keep their phase offsets (see voiceNote)
 const MIN_LEAD = 0.35; // a chunk with less time than this before it plays is synthesized live instead
 const OAC = typeof OfflineAudioContext !== "undefined" ? OfflineAudioContext : typeof webkitOfflineAudioContext !== "undefined" ? webkitOfflineAudioContext : null;
-let renderBroken = !OAC;
+// a render that fails falls back to live synthesis for a while, then rendering is tried again
+let renderBrokenUntil = OAC ? 0 : Infinity;
+const renderBroken = () => Date.now() < renderBrokenUntil;
 let renderTook = 0.2; // seconds a chunk takes to render on this device (a guess until measured): a chunk with less
 // time than that before it plays is synthesized live rather than rendered late
 const passes = new Set();
@@ -1099,12 +1180,12 @@ function renderAhead(p) {
     let j = p.i; while (j < p.notes.length && p.notes[j].t < a + CHUNK) j++;
     const batch = p.notes.slice(p.i, j); p.i = j; p.at = a + CHUNK;
     if (!batch.length) continue;
-    if (p.liveOnly || renderBroken || a - PRE - now < Math.max(MIN_LEAD, renderTook * 1.5 + 0.1)) { // no time to render it first: synthesize it live
+    if (p.liveOnly || renderBroken() || a - PRE - now < Math.max(MIN_LEAD, renderTook * 1.5 + 0.1)) { // no time to render it first: synthesize it live
       for (const n of batch) if (n.t > now - 0.1) n.play(c, p.live[n.ch], n.t); // already late (the page stalled): skipped
       continue;
     }
     const sr = c.sampleRate, t0 = a - PRE, len = Math.max(...batch.map((n) => n.end)) - t0, nch = p.nv + 1;
-    const fail = () => { renderBroken = true; p.busy = false; p.i -= batch.length; p.at = a; };
+    const fail = () => { renderBrokenUntil = Date.now() + 10000; p.busy = false; p.i -= batch.length; p.at = a; };
     let oc; try { oc = new OAC(nch, Math.ceil(len * sr), sr); } catch { fail(); continue; }
     const merge = oc.createChannelMerger(nch); merge.connect(oc.destination);
     const into = {};
@@ -1132,8 +1213,10 @@ function renderAhead(p) {
 }
 function play(c, song, out, when, opts = {}) {
   out = out || output(c);
-  const start = when === undefined ? c.currentTime + 0.05 : when;
-  const total = songLength(song);
+  // times count from the first stored step's swung time, so a pass is exactly as long as the next one's start (with a
+  // pickup, step 0 can sit off a swing pair's start)
+  const total = songLength(song), s0 = swungStep(song, 0);
+  const start = (when === undefined ? c.currentTime + 0.05 : when) - s0 * 60 / song.bpm / song.spq;
   const stepSec = 60 / song.bpm / song.spq, notes = [], live = {};
   // more than two parts at once add up: they're scaled by √(2 / parts), a voice group counting as one (see mixOf)
   const mix = mixOf(song), vbus = c.createGain();
@@ -1161,7 +1244,8 @@ function play(c, song, out, when, opts = {}) {
   // an offline context renders faster than real time, so it gets everything up front, as do hosts without timers
   const offline = (typeof OfflineAudioContext !== "undefined" && c instanceof OfflineAudioContext) ||
     (typeof webkitOfflineAudioContext !== "undefined" && c instanceof webkitOfflineAudioContext);
-  if (offline || typeof setInterval !== "function") { for (const n of notes) n.play(c, live[n.ch], n.t); return start + swungStep(song, total) * stepSec; }
+  // (opts.window: only what starts in the first that many seconds of `c`, for a slice of a longer render)
+  if (offline || typeof setInterval !== "function") { for (const n of notes) if (!opts.window || (n.t >= 0 && n.t < opts.window)) n.play(c, live[n.ch], n.t); return start + swungStep(song, total) * stepSec; }
   const p = { c, out, notes, i: 0, at: start, busy: false, nv: song.parts.length, live, liveOnly: !!opts.live };
   passes.add(p);
   pumpAll();
@@ -1172,10 +1256,12 @@ function play(c, song, out, when, opts = {}) {
 // and the sound fades out over a few milliseconds. `out` can't be reused afterwards; make a new one with SQ1.output.
 function stop(out) {
   for (const p of passes) if (p.out === out) passes.delete(p);
-  try { out.gain.setTargetAtTime(0, out.context.currentTime, 0.01); setTimeout(() => out.disconnect(), 200); } catch {}
+  try { out.gain.setTargetAtTime(0, out.context.currentTime, 0.01); setTimeout(() => { out.disconnect(); for (const n of out.chain || []) n.disconnect(); }, 200); } catch {}
 }
+// stop everything playing on a context, including passes started without an `out` of their own
+function stopAll(c) { for (const o of new Set([...passes].filter((p) => p.c === c).map((p) => p.out))) stop(o); }
 
-const SQ1 = { PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms, heldSegments, playParts, FAST_MS };
+const SQ1 = { VERSION, PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, stopAll, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms, heldSegments, playParts, FAST_MS, FAST_MIN, textBytes, findSequences, passSeconds, loops, MAX_SECONDS, MIN_LOOP_SECONDS, DATAGRAM_TYPE, wrapDatagram, unwrapDatagram, cleanName };
 if (typeof module !== "undefined" && module.exports) module.exports = SQ1;
 else root.SQ1 = SQ1;
 })(typeof globalThis !== "undefined" ? globalThis : this);
