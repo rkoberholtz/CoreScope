@@ -47,7 +47,10 @@ What the fork adds:
   [gurton-thego](https://github.com/gurton-thego), inside channel messages.
   A tune, alone or inside other text, becomes a small player (Play/Stop,
   Loop, length, tempo, voices, and the tune's own message if it has one) in
-  Channels and the Packets detail pane, and reads `[Tune]` in the channel list. The
+  Channels and the Packets detail pane, and reads `[Tune]` in the channel list.
+  Under the controls, a strip after the meshseq site's overview shows each
+  voice's notes at their pitch, the drum hits and a moving playhead, and
+  names each voice's instrument (with the site's General MIDI names). The
   `sq1:` text is hidden behind a Text button, with Copy, to send it again.
   Nothing plays until you click; the player loads only when a tune is on
   screen. Uses code
