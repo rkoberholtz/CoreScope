@@ -279,6 +279,20 @@ test('tunes queue and play one after another, each once, and every send plays', 
   assert.strictEqual(s.LM._state().playing, null);
 });
 
+test('the same tune in two cards: each card is its own player, and the queue plays in the card it came from', async () => {
+  const s = page();
+  await s.LM.setEnabled(true);
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve', hash: 'pa' }));
+  s.LM.onPacket(pkt(RINGTONE, { sender: 'Eve', hash: 'pb' }));
+  await s.settle();
+  const slots = s.cards().map((c) => (c.html.match(/data-sq1-slot="([^"]*)"/) || [])[1]);
+  assert.deepStrictEqual(slots, ['pb#0', 'pa#0'], 'cards newest first, a slot per message');
+  const playingIn = (hash) => /sq1-playing/.test(s.MS.html(RINGTONE, null, hash));
+  assert.ok(playingIn('pa') && !playingIn('pb'), 'first card: ' + playingIn('pa') + ', second: ' + playingIn('pb'));
+  await finishTune(s);
+  assert.ok(playingIn('pb') && !playingIn('pa'), 'after the first: ' + playingIn('pa') + ' / ' + playingIn('pb'));
+});
+
 test('two tunes in one message both play, in order', async () => {
   const s = page();
   await s.LM.setEnabled(true);

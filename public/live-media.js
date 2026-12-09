@@ -68,7 +68,8 @@
 
   /** One card's markup. */
   function cardHtml(m, MS, MCO) {
-    var body = m.image ? MCO.placeholderHtml(m.body, esc) : (MS.html(m.body, esc) || esc(m.body));
+    // The hash makes each card its own player, also when two carry the same tune.
+    var body = m.image ? MCO.placeholderHtml(m.body, esc) : (MS.html(m.body, esc, m.hash) || esc(m.body));
     return '<div class="live-media-card"' + (m.hash ? ' data-hash="' + esc(m.hash) + '"' : '') + '>' +
       '<div class="live-media-meta">' +
         (m.sender ? '<span class="live-media-sender">' + esc(m.sender) + '</span>' : '') +
@@ -128,9 +129,11 @@
 
   // ── the queue ─────────────────────────────────────────────────────────────
 
-  function enqueue(keys) {
+  // A message's tunes, each with the slot of its player on the card (the
+  // message hash and its place, as MeshSeq.html numbers them).
+  function enqueue(keys, hash) {
     if (!soundOn || !root.MeshSeq) return;
-    for (var i = 0; i < keys.length; i++) queue.push(keys[i]);
+    for (var i = 0; i < keys.length; i++) queue.push({ key: keys[i], slot: hash ? hash + '#' + i : null });
     while (queue.length > MAX_QUEUE) queue.shift();
     pump();
   }
@@ -143,12 +146,13 @@
       if (!retryTimer) retryTimer = root.setTimeout(function () { retryTimer = null; pump(); }, BUSY_RETRY_MS);
       return;
     }
-    var key = queue.shift();
+    var next = queue.shift();
+    var key = next.key;
     var mine = gen;
     playing = key;
     Promise.resolve(MS.load()).then(function () {
       if (mine !== gen) return false;
-      return MS.playOnce(key);
+      return MS.playOnce(key, next.slot);
     }).catch(function () { return false; }).then(function () {
       if (mine !== gen) return;
       playing = null;
@@ -322,7 +326,7 @@
     var m = mediaOf(pkt, d.MS, d.MCO);
     if (!m || !seen.add(m.hash)) return;
     addCard(m);
-    if (m.tunes.length) enqueue(m.tunes);
+    if (m.tunes.length) enqueue(m.tunes, m.hash);
   }
 
   root.LiveMedia = {

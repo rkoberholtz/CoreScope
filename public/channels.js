@@ -2390,8 +2390,9 @@
           escapeHtml(replyTarget) + '</span> ' + displayText;
       }
       // meshseq tunes (meshseq.js) are drawn as players within the text,
-      // which keeps its mentions; a reply prefix above is kept too.
-      const tuneHtml = window.MeshSeq && window.MeshSeq.html(rawBody, highlightMentions);
+      // which keeps its mentions; a reply prefix above is kept too. The id
+      // keeps the same tune in two messages two separate players.
+      const tuneHtml = window.MeshSeq && window.MeshSeq.html(rawBody, highlightMentions, msg.packetHash || msg.id || msg.timestamp);
       if (tuneHtml) {
         const plain = highlightMentions(rawBody);
         displayText = displayText.endsWith(plain)

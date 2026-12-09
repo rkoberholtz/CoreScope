@@ -229,6 +229,27 @@ test('previewText: [Tune] for a tune, the text otherwise', () => {
   assert.strictEqual(MS.previewText('Mon 67F Light Rain'), 'Mon 67F Light Rain');
 });
 
+// The mobile bottom sheet hides .detail-message (upstream #1471): a card with a tune is marked so it stays shown.
+function detailPanel() {
+  const classes = new Set();
+  const box = { innerHTML: 'orig' };
+  const card = { classList: { add: (c) => classes.add(c), contains: (c) => classes.has(c) } };
+  const panel = { querySelector: (sel) => (sel === '.detail-message > div' ? box : sel === '.detail-message' ? card : null) };
+  return { panel, box, classes };
+}
+
+test('drawDetail marks the card with a tune has-sq1, and leaves plain text unmarked', () => {
+  const { MS } = sandbox();
+  const tune = detailPanel();
+  MS.drawDetail(tune.panel, { text: 'Eve: ' + RINGTONE, sender: 'Eve' });
+  assert.ok(/class="sq1-player/.test(tune.box.innerHTML), 'no player drawn');
+  assert.ok(tune.classes.has('has-sq1'), 'card not marked');
+  const plain = detailPanel();
+  MS.drawDetail(plain.panel, { text: 'Dave: hello', sender: 'Dave' });
+  assert.strictEqual(plain.box.innerHTML, 'orig');
+  assert.strictEqual(plain.classes.size, 0);
+});
+
 // ── tunes inside other text ──
 const TRAVELER = TUNES.find((v) => v.name === 'demo: traveler').text;
 const playersIn = (h) => (h.match(/class="sq1-player/g) || []).length;
@@ -560,6 +581,29 @@ test('the playhead\'s place: through the pass that is sounding, clamped', () => 
     await MS.toggle(b);
     assert.strictEqual(MS.playingKey(), null);
     assert.deepStrictEqual(calls.stop, [1, 2]);
+  });
+
+  atest('the same tune in two messages: playing, Loop and Text belong to the one clicked', async () => {
+    const { MS } = sandbox();
+    const key = MS.detect(RINGTONE);
+    const slotOf = (h) => (h.match(/data-sq1-slot="([^"]*)"/) || [])[1];
+    const a = MS.html(RINGTONE, null, 'pkt-a');
+    const b = MS.html(RINGTONE, null, 'pkt-b');
+    assert.ok(slotOf(a) && slotOf(b) && slotOf(a) !== slotOf(b), 'slots: ' + slotOf(a) + ' / ' + slotOf(b));
+    assert.strictEqual(await MS.toggle(key, slotOf(a)), true);
+    assert.ok(/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-a')), 'the clicked one is not playing');
+    assert.ok(!/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-b')), 'the other copy shows as playing');
+    assert.strictEqual(await MS.toggle(key, slotOf(b)), true, 'clicking the other copy should play it, not stop');
+    assert.ok(/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-b')) && !/sq1-playing/.test(MS.html(RINGTONE, null, 'pkt-a')));
+    MS.stop();
+    MS.setText(key, true, slotOf(a));
+    MS.setLoop(key, true, slotOf(a));
+    const a2 = MS.html(RINGTONE, null, 'pkt-a'), b2 = MS.html(RINGTONE, null, 'pkt-b');
+    assert.ok(/aria-expanded="true"/.test(a2) && /aria-expanded="false"/.test(b2), 'Text opened on both');
+    assert.ok(/data-sq1-action="loop" aria-pressed="true"/.test(a2) && /data-sq1-action="loop" aria-pressed="false"/.test(b2), 'Loop set on both');
+    // no id: the tune itself is the slot, as before
+    const plain = MS.html(RINGTONE);
+    assert.strictEqual(slotOf(plain), key.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
   });
 
   atest('navigation (hashchange) stops the tune', async () => {

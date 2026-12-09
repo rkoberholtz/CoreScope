@@ -4,8 +4,8 @@
  * Needs the fixture server with test-fixtures/meshseq/e2e-seed.sql applied:
  * #meshseq-e2e holds a plain message (Dave), the ringtone demo (Eve), the
  * traveler demo (Frank), a cut-off sq1 that must stay text (Grace), the
- * loop-flag vector (Heidi), a tune with a message (Kim) and one with a chord
- * group (Liam), and tunes inside other text: after a reply prefix
+ * loop-flag vector (Heidi), a tune with a message (Kim), one with a chord
+ * group (Liam), the ringtone again (Nina), and tunes inside other text: after a reply prefix
  * (Ivan, "@Eve listen: sq1:…"), with text on both sides (Judy) and with "!"
  * typed straight after it (Mia, meshseq 0.11: the "!" stays text). Real Web Audio in Chromium; SQ1.play and SQ1.stop
  * are wrapped to count calls.
@@ -95,7 +95,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
   });
 
   await page.goto(CHANNEL_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 8, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll('.sq1-player:not(.sq1-loading)').length === 9, null, { timeout: 15000 });
   // Count what the page asks of the player.
   await page.evaluate(() => {
     window.__sq1 = { play: 0, stop: 0 };
@@ -266,6 +266,28 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert((await stripOf('Frank')).head === null, 'the playhead stayed after Stop');
   });
 
+  await step('the same tune in two messages: play, Loop and Text belong to the one clicked', async () => {
+    await click('Eve', 'toggle');
+    await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
+    let eve = await playerOf('Eve'), nina = await playerOf('Nina');
+    assert(eve.playing && !nina.playing && nina.label === 'Play tune', JSON.stringify({ eve, nina }));
+    await page.waitForTimeout(300);
+    assert((await stripOf('Nina')).head === null, 'a playhead on the copy that is not playing');
+    await click('Nina', 'toggle');
+    await page.waitForTimeout(200);
+    eve = await playerOf('Eve'); nina = await playerOf('Nina');
+    assert(nina.playing && !eve.playing, 'clicking the copy did not move playback to it: ' + JSON.stringify({ eve: eve.playing, nina: nina.playing }));
+    await click('Nina', 'loop');
+    await click('Nina', 'text');
+    eve = await playerOf('Eve'); nina = await playerOf('Nina');
+    assert(nina.loop === 'true' && eve.loop === 'false', 'Loop: ' + nina.loop + ' / ' + eve.loop);
+    assert(nina.textShown && !eve.textShown, 'Text: ' + nina.textShown + ' / ' + eve.textShown);
+    await click('Nina', 'toggle');
+    await click('Nina', 'loop');
+    await click('Nina', 'text');
+    assert(await page.evaluate(() => window.MeshSeq.playingKey() === null));
+  });
+
   await step('a click on a player does not open the sender or change the page', async () => {
     const url = page.url();
     await click('Eve', 'toggle');
@@ -317,6 +339,31 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent,
       around: Array.from(el.querySelectorAll('.sq1-around')).map((x) => x.textContent), players: el.querySelectorAll('.sq1-player').length }));
     assert(/^\s*Judy:/.test(d.text) && d.players === 1 && JSON.stringify(d.around) === '["party line "," enjoy!"]', JSON.stringify(d));
+  });
+
+  await step('Packets detail on a phone: the bottom sheet shows the player (its plain text card stays hidden)', async () => {
+    const hashes = await page.evaluate(async () => {
+      const r = await fetch('/api/channels/' + encodeURIComponent('#meshseq-e2e') + '/messages?limit=50');
+      const d = await r.json();
+      const of = (s) => { const m = (d.messages || []).find((x) => x.sender === s); return m && m.packetHash; };
+      return { eve: of('Eve'), dave: of('Dave') };
+    });
+    assert(hashes.eve && hashes.dave, JSON.stringify(hashes));
+    const phone = await context.newPage();
+    phone.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
+    await phone.setViewportSize({ width: 390, height: 844 });
+    try {
+      await phone.goto(BASE + '/#/packets/' + hashes.eve, { waitUntil: 'domcontentloaded' });
+      await phone.waitForSelector('#mobileDetailSheet.open .detail-message .sq1-player:not(.sq1-loading)', { state: 'visible', timeout: 15000 });
+      const box = await phone.$eval('#mobileDetailSheet .detail-message .sq1-toggle', (el) => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+      assert(box.w > 0 && box.h > 0, 'play button not laid out: ' + JSON.stringify(box));
+      await phone.goto(BASE + '/#/packets/' + hashes.dave, { waitUntil: 'domcontentloaded' });
+      await phone.waitForFunction(() => /Dave/.test((document.querySelector('#mobileDetailSheet .detail-message') || {}).textContent || ''), null, { timeout: 15000 });
+      const shown = await phone.$eval('#mobileDetailSheet .detail-message', (el) => getComputedStyle(el).display);
+      assert(shown === 'none', 'plain message card shown on mobile: ' + shown);
+    } finally {
+      await phone.close();
+    }
   });
 
   await step('no page errors', async () => {
