@@ -319,6 +319,31 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(/^\s*Judy:/.test(d.text) && d.players === 1 && JSON.stringify(d.around) === '["party line "," enjoy!"]', JSON.stringify(d));
   });
 
+  await step('Packets detail on a phone: the bottom sheet shows the player (its plain text card stays hidden)', async () => {
+    const hashes = await page.evaluate(async () => {
+      const r = await fetch('/api/channels/' + encodeURIComponent('#meshseq-e2e') + '/messages?limit=50');
+      const d = await r.json();
+      const of = (s) => { const m = (d.messages || []).find((x) => x.sender === s); return m && m.packetHash; };
+      return { eve: of('Eve'), dave: of('Dave') };
+    });
+    assert(hashes.eve && hashes.dave, JSON.stringify(hashes));
+    const phone = await context.newPage();
+    phone.on('pageerror', (e) => pageErrors.push(e.stack || e.message));
+    await phone.setViewportSize({ width: 390, height: 844 });
+    try {
+      await phone.goto(BASE + '/#/packets/' + hashes.eve, { waitUntil: 'domcontentloaded' });
+      await phone.waitForSelector('#mobileDetailSheet.open .detail-message .sq1-player:not(.sq1-loading)', { state: 'visible', timeout: 15000 });
+      const box = await phone.$eval('#mobileDetailSheet .detail-message .sq1-toggle', (el) => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+      assert(box.w > 0 && box.h > 0, 'play button not laid out: ' + JSON.stringify(box));
+      await phone.goto(BASE + '/#/packets/' + hashes.dave, { waitUntil: 'domcontentloaded' });
+      await phone.waitForFunction(() => /Dave/.test((document.querySelector('#mobileDetailSheet .detail-message') || {}).textContent || ''), null, { timeout: 15000 });
+      const shown = await phone.$eval('#mobileDetailSheet .detail-message', (el) => getComputedStyle(el).display);
+      assert(shown === 'none', 'plain message card shown on mobile: ' + shown);
+    } finally {
+      await phone.close();
+    }
+  });
+
   await step('no page errors', async () => {
     assert(pageErrors.length === 0, pageErrors.join(' | '));
   });

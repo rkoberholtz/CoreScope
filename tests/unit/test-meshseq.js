@@ -229,6 +229,27 @@ test('previewText: [Tune] for a tune, the text otherwise', () => {
   assert.strictEqual(MS.previewText('Mon 67F Light Rain'), 'Mon 67F Light Rain');
 });
 
+// The mobile bottom sheet hides .detail-message (upstream #1471): a card with a tune is marked so it stays shown.
+function detailPanel() {
+  const classes = new Set();
+  const box = { innerHTML: 'orig' };
+  const card = { classList: { add: (c) => classes.add(c), contains: (c) => classes.has(c) } };
+  const panel = { querySelector: (sel) => (sel === '.detail-message > div' ? box : sel === '.detail-message' ? card : null) };
+  return { panel, box, classes };
+}
+
+test('drawDetail marks the card with a tune has-sq1, and leaves plain text unmarked', () => {
+  const { MS } = sandbox();
+  const tune = detailPanel();
+  MS.drawDetail(tune.panel, { text: 'Eve: ' + RINGTONE, sender: 'Eve' });
+  assert.ok(/class="sq1-player/.test(tune.box.innerHTML), 'no player drawn');
+  assert.ok(tune.classes.has('has-sq1'), 'card not marked');
+  const plain = detailPanel();
+  MS.drawDetail(plain.panel, { text: 'Dave: hello', sender: 'Dave' });
+  assert.strictEqual(plain.box.innerHTML, 'orig');
+  assert.strictEqual(plain.classes.size, 0);
+});
+
 // ── tunes inside other text ──
 const TRAVELER = TUNES.find((v) => v.name === 'demo: traveler').text;
 const playersIn = (h) => (h.match(/class="sq1-player/g) || []).length;

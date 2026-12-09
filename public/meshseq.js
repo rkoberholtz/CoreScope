@@ -400,11 +400,17 @@
     return (body !== text ? esc(sender) + ':' : '') + player;
   }
 
-  /** Draws a rendered detail pane's message box as the tune's player, when it is one. */
+  /**
+   * Draws a rendered detail pane's message box as the tune's player, when it
+   * is one, and marks the card has-sq1: the mobile bottom sheet hides
+   * .detail-message (its header has the text) but must show a player.
+   */
   function drawDetail(panel, decoded) {
     var h = detailHtml(decoded);
     var box = h && panel && panel.querySelector ? panel.querySelector('.detail-message > div') : null;
-    if (box) box.innerHTML = h;
+    if (!box) return;
+    box.innerHTML = h;
+    panel.querySelector('.detail-message').classList.add('has-sq1');
   }
 
   // ── the strip ─────────────────────────────────────────────────────────────
