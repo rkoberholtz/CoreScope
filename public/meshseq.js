@@ -23,6 +23,9 @@
  *   each new message, so the state lives here, the markup is re-derived from
  *   it, and clicks reach it through one delegated listener.
  * - Decoded tunes are cached, at most CACHE_MAX (failures too).
+ * - Each player shows the tune as a strip, as the meshseq site's overview
+ *   does: a row of note blocks per voice, a row of drum hits, bar lines, and
+ *   a playhead while it plays; under it, each voice's instrument by name.
  */
 (function (root) {
   'use strict';
@@ -45,6 +48,29 @@
   var ICON_STOP = icon('ph-square-fill');
   var ICON_TUNE = icon('ph-music-note');
   var B91_BODY = /^[A-Za-z0-9!#$%&()*+,.\/:;<=>?@\[\]^_`{|}~"]+$/;
+  // SQ1.play starts a pass this far ahead when given no start time.
+  var PLAY_LEAD = 0.05;
+  var VOICE_COLORS = 10; // --sq1-voice-1 .. --sq1-voice-10, then round again
+  // The General MIDI names, as the meshseq site lists them (site/index.html, GM).
+  var GM_NAMES = [
+    'acoustic grand piano', 'bright piano', 'electric grand', 'honky-tonk piano', 'electric piano 1',
+    'electric piano 2', 'harpsichord', 'clavinet', 'celesta', 'glockenspiel', 'music box', 'vibraphone', 'marimba',
+    'xylophone', 'tubular bells', 'dulcimer', 'drawbar organ', 'percussive organ', 'rock organ', 'church organ',
+    'reed organ', 'accordion', 'harmonica', 'tango accordion', 'nylon guitar', 'steel guitar', 'jazz guitar',
+    'clean guitar', 'muted guitar', 'overdriven guitar', 'distortion guitar', 'guitar harmonics', 'acoustic bass',
+    'finger bass', 'pick bass', 'fretless bass', 'slap bass 1', 'slap bass 2', 'synth bass 1', 'synth bass 2',
+    'violin', 'viola', 'cello', 'contrabass', 'tremolo strings', 'pizzicato strings', 'harp', 'timpani', 'strings 1',
+    'strings 2', 'synth strings 1', 'synth strings 2', 'choir aahs', 'voice oohs', 'synth voice', 'orchestra hit',
+    'trumpet', 'trombone', 'tuba', 'muted trumpet', 'french horn', 'brass section', 'synth brass 1', 'synth brass 2',
+    'soprano sax', 'alto sax', 'tenor sax', 'baritone sax', 'oboe', 'english horn', 'bassoon', 'clarinet', 'piccolo',
+    'flute', 'recorder', 'pan flute', 'blown bottle', 'shakuhachi', 'whistle', 'ocarina', 'square lead',
+    'sawtooth lead', 'calliope lead', 'chiff lead', 'charang lead', 'voice lead', 'fifths lead', 'bass + lead',
+    'new age pad', 'warm pad', 'polysynth pad', 'choir pad', 'bowed pad', 'metallic pad', 'halo pad', 'sweep pad',
+    'rain', 'soundtrack', 'crystal', 'atmosphere', 'brightness', 'goblins', 'echoes', 'sci-fi', 'sitar', 'banjo',
+    'shamisen', 'koto', 'kalimba', 'bagpipe', 'fiddle', 'shanai', 'tinkle bell', 'agogo', 'steel drums', 'woodblock',
+    'taiko drum', 'melodic tom', 'synth drum', 'reverse cymbal', 'guitar fret noise', 'breath noise', 'seashore',
+    'bird tweet', 'telephone ring', 'helicopter', 'applause', 'gunshot'
+  ];
 
   // The reference player's cleanText (sq1-player.js), so both accept the same text.
   function cleanText(t) {
@@ -158,6 +184,44 @@
     return n;
   }
 
+  /** A General MIDI program's name; the top bit is ignored, as the player does. */
+  function gmName(program) {
+    return GM_NAMES[(Number(program) || 0) & 0x7F];
+  }
+
+  /**
+   * What the strip draws: per row (a voice with notes; a voice group, the
+   * editor's chord lane, as one row, as voiceCount counts it) its notes and
+   * instrument; the steps with a drum hit; the length and the bar.
+   */
+  function rollOf(SQ1, song) {
+    var parts = song.parts || [];
+    var has = function (k) { return !!(parts[k] && parts[k].notes && parts[k].notes.length); };
+    var groupOf = {};
+    (song.groups || []).forEach(function (ks) {
+      var on = ks.filter(has);
+      if (on.length > 1) on.forEach(function (k) { groupOf[k] = on; });
+    });
+    var rows = [];
+    var done = {};
+    for (var k = 0; k < parts.length; k++) {
+      if (!has(k) || done[k]) continue;
+      var ks = groupOf[k] || [k];
+      var notes = [];
+      ks.forEach(function (j) {
+        done[j] = true;
+        parts[j].notes.forEach(function (n) { notes.push({ s: n.s, l: n.l, p: n.p }); });
+      });
+      rows.push({ notes: notes, name: gmName(parts[k].voice), chords: ks.length > 1 });
+    }
+    var steps = SQ1.songLength(song);
+    var hits = {};
+    if (song.drums) SQ1.drumEvents(song, steps).forEach(function (e) { hits[e[0]] = true; });
+    var drums = Object.keys(hits).map(Number).sort(function (a, b) { return a - b; });
+    var bar = SQ1.barSteps ? SQ1.barSteps(song) : 4 * (Number(song.spq) || 4);
+    return { steps: steps, bar: bar, rows: rows, drums: drums };
+  }
+
   /** Cached decode; null while the player isn't loaded. */
   function decoded(key) {
     if (cache.has(key)) return remember(key, cache.get(key));
@@ -165,7 +229,7 @@
     if (!SQ1) return null;
     try {
       var song = SQ1.decodeText(key);
-      return remember(key, { song: song, info: infoOf(SQ1, song) });
+      return remember(key, { song: song, info: infoOf(SQ1, song), roll: rollOf(SQ1, song) });
     } catch (e) {
       return remember(key, { error: String(e && e.message || e) });
     }
@@ -223,7 +287,7 @@
   function playerHtml(key, raw) {
     var d = decoded(key);
     if (d && d.error) return null;
-    if (!d) load();
+    if (!d) load(); else paintSoon();
     var playing = !!(active && active.key === key);
     var loop = loopOn(key);
     var open = textOpen.has(key);
@@ -239,11 +303,23 @@
           ' title="Show the sq1: text, to copy and send it again">Text</button>' +
       '</div>' +
       messageHtml(d) +
+      '<div class="sq1-roll"><canvas aria-hidden="true"></canvas><i class="sq1-head"' + (playing ? '' : ' hidden') + '></i></div>' +
+      '<div class="sq1-voices">' + (d ? voicesHtml(d.roll) : '') + '</div>' +
       '<div class="sq1-text"' + (open ? '' : ' hidden') + '>' +
         '<code class="sq1-code">' + esc(key) + '</code>' +
         '<button type="button" class="sq1-btn sq1-copy" data-sq1-action="copy">Copy</button>' +
       '</div>' +
       '</div>';
+  }
+
+  // The instruments under the strip, each in its row's colour.
+  function voicesHtml(roll) {
+    var out = roll.rows.map(function (r, i) {
+      return '<span class="sq1-voice" style="--vc: var(--sq1-voice-' + (i % VOICE_COLORS + 1) + ')">' +
+        esc(r.name) + (r.chords ? ' (chords)' : '') + '</span>';
+    });
+    if (roll.drums.length) out.push('<span class="sq1-voice sq1-voice-drums">drums</span>');
+    return out.join('');
   }
 
   // The tune's message line: plain text (the player has cleaned it of line
@@ -294,13 +370,130 @@
     if (box) box.innerHTML = h;
   }
 
+  // ── the strip ─────────────────────────────────────────────────────────────
+
+  /**
+   * Draws roll on canvas at its laid-out width: bar lines, a row of note
+   * blocks per voice, then a row of drum ticks. colors: { voices: [...],
+   * drums, grid }. Returns false when there was nothing to do: not laid out
+   * yet, or already drawn at this width.
+   */
+  function drawRoll(canvas, roll, colors, ratio) {
+    var w = canvas.clientWidth;
+    if (!w || (canvas._sq1Roll === roll && canvas._sq1Width === w)) return false;
+    var rows = roll.rows.length + (roll.drums.length ? 1 : 0);
+    // rows tall enough to show the melody: each note at its pitch within its row
+    var rh = rows <= 2 ? 16 : rows <= 4 ? 11 : Math.max(4, Math.floor(44 / rows));
+    var drumH = roll.drums.length ? Math.min(rh, 6) : 0;
+    var noteRows = roll.rows.length;
+    var h = Math.max(14, noteRows * rh + drumH + 6);
+    var dpr = ratio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.height = h + 'px';
+    var g = canvas.getContext('2d');
+    if (!g) return false;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    var steps = Math.max(1, roll.steps);
+    var sk = w / steps; // pixels per step
+    var top = (h - noteRows * rh - drumH) / 2;
+    // bar lines, as many as stay a few pixels apart
+    var every = 1;
+    while (every * roll.bar * sk < 5) every *= 2;
+    g.fillStyle = colors.grid;
+    g.globalAlpha = 0.6;
+    for (var st = roll.bar * every; st < steps; st += roll.bar * every) g.fillRect(Math.round(st * sk), 0, 1, h);
+    g.globalAlpha = 1;
+    var gap = sk >= 4 ? 1.5 : 0.5; // notes side by side stay apart
+    roll.rows.forEach(function (r, i) {
+      g.fillStyle = colors.voices[i % colors.voices.length];
+      var lo = Infinity, hi = -Infinity;
+      r.notes.forEach(function (n) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; });
+      var nh = hi > lo && rh >= 8 ? 3 : rh - 1; // one pitch, or no room: the whole row
+      r.notes.forEach(function (n) {
+        var y = top + i * rh + (nh < rh - 1 ? (hi - n.p) / (hi - lo) * (rh - 1 - nh) : 0);
+        g.fillRect(n.s * sk, y, Math.max(1, Math.min(n.l * sk - gap, w - n.s * sk)), nh);
+      });
+    });
+    if (drumH) {
+      g.fillStyle = colors.drums;
+      var y = top + noteRows * rh;
+      roll.drums.forEach(function (s) { g.fillRect(s * sk, y, Math.max(1, Math.min(sk - 0.5, w - s * sk)), drumH - 1); });
+    }
+    canvas._sq1Roll = roll;
+    canvas._sq1Width = w;
+    return true;
+  }
+
+  // The theme's strip colours (style.css), read once per paint.
+  function stripColors() {
+    var cs = root.getComputedStyle ? root.getComputedStyle(root.document.documentElement) : null;
+    var v = function (name, dflt) { var x = cs ? cs.getPropertyValue(name).trim() : ''; return x || dflt; };
+    var voices = [];
+    for (var i = 1; i <= VOICE_COLORS; i++) voices.push(v('--sq1-voice-' + i, 'gray'));
+    return { voices: voices, drums: v('--sq1-drums', 'gray'), grid: v('--border', 'silver') };
+  }
+
+  /** How far through the pass sounding at now the playhead is, 0..1. passes: [[start, end], ...]. */
+  function headFraction(now, passes) {
+    var p = null;
+    for (var i = 0; i < passes.length; i++) if (passes[i][0] <= now) p = passes[i];
+    if (!p) return 0;
+    var len = p[1] - p[0];
+    return len > 0 ? Math.max(0, Math.min(1, (now - p[0]) / len)) : 0;
+  }
+
+  // One animation-frame loop moves the playing tune's playheads; it ends
+  // when the tune does (paint cancels it).
+  var headFrame = 0;
+  function startHeads() {
+    if (headFrame || !active || !root.requestAnimationFrame) return;
+    var step = function () {
+      headFrame = 0;
+      if (!active) return;
+      moveHeads();
+      headFrame = root.requestAnimationFrame(step);
+    };
+    headFrame = root.requestAnimationFrame(step);
+  }
+  function stopHeads() {
+    if (headFrame && root.cancelAnimationFrame) root.cancelAnimationFrame(headFrame);
+    headFrame = 0;
+  }
+  function moveHeads() {
+    var doc = root.document;
+    if (!doc || !doc.querySelectorAll || !ctx || !active) return;
+    var f = headFraction(ctx.currentTime, active.passes);
+    var els = doc.querySelectorAll('.sq1-player.sq1-playing .sq1-roll');
+    for (var i = 0; i < els.length; i++) {
+      var head = els[i].querySelector('.sq1-head');
+      if (!head) continue;
+      head.hidden = false;
+      head.style.transform = 'translateX(' + Math.round(f * els[i].clientWidth) + 'px)';
+    }
+  }
+
+  // Players drawn by markup (a list redrawn, a card added) get their strips on
+  // the next frame: one paint for all of them.
+  var paintQueued = false;
+  function paintSoon() {
+    if (paintQueued) return;
+    paintQueued = true;
+    var later = root.requestAnimationFrame || function (fn) { return setTimeout(fn, 0); };
+    later(function () { paintQueued = false; paint(); });
+  }
+
   // Bring every player on the page in line with the state (after a load, a
   // play or stop): fill in the details, or turn one that didn't decode back
   // into plain text.
   function paint() {
+    if (!active) stopHeads();
     var doc = root.document;
     if (!doc || !doc.querySelectorAll) return;
     var els = doc.querySelectorAll('.sq1-player[data-sq1]');
+    var colors = null;
+    var dpr = root.devicePixelRatio || 1;
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       var key = el.getAttribute('data-sq1');
@@ -338,6 +531,15 @@
       var textBox = el.querySelector('.sq1-text');
       if (textBtn) textBtn.setAttribute('aria-expanded', String(open));
       if (textBox) textBox.hidden = !open;
+      var canvas = el.querySelector('.sq1-roll canvas');
+      if (canvas && d) {
+        if (!colors) colors = stripColors();
+        drawRoll(canvas, d.roll, colors, dpr);
+      }
+      var head = el.querySelector('.sq1-head');
+      if (head && !playing) head.hidden = true;
+      var voices = el.querySelector('.sq1-voices');
+      if (voices && d && !voices.firstChild) voices.innerHTML = voicesHtml(d.roll); // escaped names
     }
   }
 
@@ -426,7 +628,7 @@
     if (!ac) return Promise.resolve(false);
     var resumed = ac.state === 'suspended' && ac.resume ? ac.resume() : Promise.resolve();
     var out = SQ1.output(ac);
-    var mine = { key: key, out: out, timer: null, once: !!opts.once, onEnd: opts.onEnd || null };
+    var mine = { key: key, out: out, timer: null, passes: [], once: !!opts.once, onEnd: opts.onEnd || null };
     active = mine;
     paint();
     notify(key);
@@ -434,12 +636,19 @@
       return Promise.resolve(SQ1.fit(out, d.song)).catch(function () {});
     }).then(function () {
       if (active !== mine) return false; // stopped, or another tune started meanwhile
+      var t0 = ac.currentTime;
       var end = SQ1.play(ac, d.song, out);
+      mine.passes.push([Math.min(t0 + PLAY_LEAD, end), end]);
       mine.timer = setInterval(function () {
         if (active !== mine) return;
-        if (!mine.once && ac.currentTime > end - LOOP_AHEAD && loopOn(key)) end = SQ1.play(ac, d.song, out, end);
-        else if (ac.currentTime >= end) finish('ended');
+        if (!mine.once && ac.currentTime > end - LOOP_AHEAD && loopOn(key)) {
+          var from = end;
+          end = SQ1.play(ac, d.song, out, from);
+          mine.passes.push([from, end]);
+          if (mine.passes.length > 2) mine.passes.shift();
+        } else if (ac.currentTime >= end) finish('ended');
       }, 100);
+      startHeads();
       return true;
     });
   }
@@ -524,6 +733,11 @@
 
   if (root.document && root.document.addEventListener) root.document.addEventListener('click', onClick);
   if (root.addEventListener) {
+    var resizeTimer = null;
+    root.addEventListener('resize', function () {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(paint, 150); // strips are redrawn at their new width
+    });
     root.addEventListener('hashchange', stop);
     root.addEventListener('hashchange', function () { textOpen.clear(); });
   }
@@ -549,6 +763,11 @@
     // Tests
     _infoOf: infoOf,
     _formatLength: formatLength,
+    _rollOf: rollOf,
+    _gmName: gmName,
+    _drawRoll: drawRoll,
+    _headFraction: headFraction,
+    _passes: function () { return active ? active.passes.map(function (p) { return p.slice(); }) : []; },
     _cacheSize: function () { return cache.size; },
     _reset: function () { stop(); cache.clear(); loopPref.clear(); textOpen.clear(); loading = null; ctx = null; },
     MAX_LEN: MAX_LEN,
