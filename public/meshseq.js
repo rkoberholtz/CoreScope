@@ -730,11 +730,12 @@
    * Play key once, whatever its Loop setting. Resolves 'ended' when it has
    * played through, 'stopped' when Stop, another tune or navigation ends it
    * first, and false when it can't play (doesn't decode, no player loaded, no
-   * Web Audio). For pages that play tunes one after another.
+   * Web Audio). For pages that play tunes one after another; slot is the
+   * player it plays in (see html), default the tune.
    */
-  function playOnce(key) {
+  function playOnce(key, slot) {
     return new Promise(function (resolve) {
-      play(key, { once: true, onEnd: resolve }).then(function (started) {
+      play(key, { once: true, onEnd: resolve, slot: slot }).then(function (started) {
         if (!started) resolve(false); // no-op when onEnd already said 'stopped'
       });
     });
