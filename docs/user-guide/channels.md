@@ -37,6 +37,7 @@ The message list auto-scrolls to show new messages as they arrive via WebSocket.
 - **Loop** plays it again each time it ends. It starts on when the tune asks to loop.
 - The line beside the buttons gives its length, tempo, voices and whether it has drums. A chord part (several voices the tune marks as one) counts as one voice.
 - A tune can carry a short message ("happy birthday · bob 🎂"), shown in italics under the player.
+- Under it, a strip shows the whole tune, as the meshseq site's overview does: a coloured row per voice with each note at its pitch, a grey row for the drum hits, and thin bar lines. While it plays, a line moves across the strip to show where it is. Under the strip, each voice is named by the instrument it asks for (General MIDI names like "nylon guitar"; a chord part says "(chords)"), then "drums".
 - **Text** shows the `sq1:` text, hidden at first, with **Copy** to put it on the clipboard so you can send the tune again. Over plain `http://` the browser may not allow copying; the text is then selected, ready for Ctrl+C.
 
 In the channel list, a tune's preview reads **[Tune]**.
