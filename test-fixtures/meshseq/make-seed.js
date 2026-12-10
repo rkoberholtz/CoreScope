@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const HERE = __dirname;
 const V = JSON.parse(fs.readFileSync(path.join(HERE, 'test-vectors.json'), 'utf8')).vectors;
 const byName = (n) => V.find((v) => v.name === n);
-const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-76d44561', 'sq1-player.js'));
+const SQ1 = require(path.join(HERE, '..', '..', 'public', 'vendor', 'meshseq-b6d3bd3d', 'sq1-player.js'));
 const CHANNEL = '#meshseq-e2e';
 
 const MESSAGES = [
