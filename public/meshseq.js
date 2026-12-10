@@ -35,7 +35,7 @@
   var MAX_SCAN = MAX_LEN * 8; // longer messages are not scanned
   var MAX_TUNES = 4;
   var CACHE_MAX = 64;
-  var VENDOR_DIR = 'vendor/meshseq-76d44561/';
+  var VENDOR_DIR = 'vendor/meshseq-b6d3bd3d/';
   var PLAYER_FILE = 'sq1-player.js';
   // Seconds before a pass ends that the next one is scheduled: the player renders
   // a pass ahead of time and needs about this long (meshseq README, 0.8.1).

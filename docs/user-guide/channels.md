@@ -46,7 +46,7 @@ Inside other text, a tune starts with `sq1:` at the start of the message or afte
 
 One tune plays at a time: starting another stops the first, and leaving the page stops it. Something that only looks like a tune but doesn't decode (cut off or damaged) stays as text. The packet detail pane on the **Packets** page shows the same player.
 
-The sound comes from meshseq's own reference player (meshseq 0.11: chords, fast arpeggios, swing and glide play as the tune was written), which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
+The sound comes from meshseq's own reference player (meshseq 1.0, whose format is now stable: chords, fast arpeggios, swing and glide play as the tune was written), which loads only when a tune is on screen. Tunes sent as channel datagrams (not text) are not played yet.
 
 ## Channel keys
 
