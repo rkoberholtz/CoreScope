@@ -108,12 +108,19 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
   await step('a tune plays by itself with real audio; another observation adds nothing', async () => {
     await send('Eve', RINGTONE, 'e2e-same');
     await send('Eve', RINGTONE, 'e2e-same');
-    await page.waitForFunction(() => window.MeshSeq.playingKey() !== null, null, { timeout: 5000 });
+    // playingKey is set as play() starts; the first pass is scheduled only after
+    // the AudioContext resumes and the player fits the tune: wait for that pass.
+    await page.waitForFunction(() => window.__plays > 0, null, { timeout: 5000 });
     const s = await state();
     assert(s.cards.length === 1 && s.cards[0].sender === 'Eve' && s.cards[0].playing, JSON.stringify(s));
     assert(s.passes === 1 && s.audio === 'running', JSON.stringify(s));
-    // the card's player shows the tune's notes, its instrument and a moving playhead
-    await page.waitForFunction(() => { const c = document.querySelector('#liveMedia .sq1-roll canvas'); return c && c.width > 0; }, null, { timeout: 5000 });
+    // the card's player shows the tune's notes, its instrument and a moving
+    // playhead (shown on the first animation frame after the pass starts)
+    await page.waitForFunction(() => {
+      const p = document.querySelector('#liveMedia .sq1-player');
+      const c = p && p.querySelector('.sq1-roll canvas');
+      return c && c.width > 0 && !p.querySelector('.sq1-head').hidden;
+    }, null, { timeout: 5000 });
     const strip = await page.$eval('#liveMedia .sq1-player', (p) => {
       const c = p.querySelector('.sq1-roll canvas');
       const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
