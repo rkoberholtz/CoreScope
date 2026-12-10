@@ -1,5 +1,5 @@
 /*
- * sq1-player.js: reference decoder and synth for meshseq "sq1:" sequences.  EXPERIMENTAL, the codec may change.
+ * sq1-player.js: reference decoder and synth for meshseq "sq1:" sequences.  Codec revision 4, frozen at 1.0.
  *
  * Plain JavaScript, no dependencies, no DOM. Works as a <script> (sets window.SQ1), as a CommonJS module, or
  * pasted into anything with Web Audio. The decoder (and encoder) need no audio at all.
@@ -26,7 +26,7 @@
 (function (root) {
 "use strict";
 const DUR = [1, 2, 3, 4, 6, 8, 12, 16];
-const VERSION = "0.11.0"; // this player's release (a pinned copy: cdn.jsdelivr.net/gh/gurton-thego/meshseq@v0.11.0/site/sq1-player.js)
+const VERSION = "1.0.0"; // this player's release (a pinned copy: cdn.jsdelivr.net/gh/gurton-thego/meshseq@v1.0.0/site/sq1-player.js)
 const PREFIX = "sq1:", DEFAULT_VOICE = 81;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 

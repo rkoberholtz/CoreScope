@@ -2,11 +2,11 @@
 
 `sq1-player.js` is the reference decoder and synth for meshseq `sq1:` tunes,
 by gurton-thego: <https://github.com/gurton-thego/meshseq>, file
-`site/sq1-player.js` at commit `76d44561e71fc96bdc9a06d593e68ef3f1762386`. MIT licence, see `LICENSE`.
+`site/sq1-player.js` at commit `b6d3bd3d0bb806ae0de4eea20dd1321f6ce0872d` (release v1.0.0). MIT licence, see `LICENSE`.
 
 Copied unmodified. SHA-256 of `sq1-player.js`:
 
-    ff6abb8a981ec16dbe8a92ee0eb1c0412d2c3ea909d63b39fff912f283cdd5d5
+    9e7c511a9c5093073d2b6d0f29082c0535e7a9d58583f1bffcf71c83640492a9
 
 It has no dependencies and no DOM, network or storage access; loaded as a
 script it defines `window.SQ1`. `public/meshseq.js` loads it only when an

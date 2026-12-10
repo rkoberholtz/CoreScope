@@ -21,7 +21,7 @@ const assert = require('assert');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'meshseq.js'), 'utf8');
-const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-76d44561', 'sq1-player.js'), 'utf8');
+const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-b6d3bd3d', 'sq1-player.js'), 'utf8');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, 'test-fixtures', 'meshseq', 'test-vectors.json'), 'utf8')).vectors;
 
 let passed = 0, failed = 0;
@@ -84,6 +84,12 @@ console.log('\n=== meshseq tunes ===');
 
 test('the vectors are there: ' + TUNES.length + ' texts, ' + REJECTS.length + ' rejects', () => {
   assert.ok(TUNES.length >= 20 && REJECTS.length >= 5);
+});
+
+test('the vendored player is meshseq 1.0.0, in the folder meshseq.js loads', () => {
+  const { ctx, MS } = sandbox();
+  assert.strictEqual(ctx.SQ1.VERSION, '1.0.0');
+  assert.strictEqual(MS.VENDOR_DIR, 'vendor/meshseq-b6d3bd3d/');
 });
 
 test('detect accepts every vector text, and surrounding space', () => {
