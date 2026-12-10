@@ -81,6 +81,10 @@ func TestFilterBlacklistedFromTopologyConcurrent(t *testing.T) {
 // response once it is blacklisted.
 func TestAnalyticsTopologyOmitsBlacklistedNode(t *testing.T) {
 	srv, router := setupTestServer(t)
+	// Topology credits only certain hops of flood paths (#2586), and the
+	// shared seed has none: use a flood path through two repeaters with
+	// unique 2-byte prefixes (topology_certain_test.go).
+	srv.store = topologyStoreWith(t, [][3]interface{}{{1, 2, `["0735","99aa"]`}})
 	get := func() map[string]interface{} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/analytics/topology", nil))
