@@ -77,13 +77,11 @@ func TestFilterBlacklistedFromTopologyConcurrent(t *testing.T) {
 	wg.Wait()
 }
 
-// End to end: a node that appears in the seeded topology is absent from the
-// response once it is blacklisted.
+// End to end: a node that appears in the topology is absent from the response
+// once it is blacklisted. The store holds one flood path of certain hops; the
+// shared seed data has none, so it names no repeater.
 func TestAnalyticsTopologyOmitsBlacklistedNode(t *testing.T) {
 	srv, router := setupTestServer(t)
-	// Topology credits only certain hops of flood paths (#2586), and the
-	// shared seed has none: use a flood path through two repeaters with
-	// unique 2-byte prefixes (topology_certain_test.go).
 	srv.store = topologyStoreWith(t, [][3]interface{}{{1, 2, `["0735","99aa"]`}})
 	get := func() map[string]interface{} {
 		w := httptest.NewRecorder()
@@ -105,7 +103,7 @@ func TestAnalyticsTopologyOmitsBlacklistedNode(t *testing.T) {
 		}
 	}
 	if target == "" {
-		t.Fatal("seeded topology has no resolved repeater to blacklist")
+		t.Fatal("topology has no resolved repeater to blacklist")
 	}
 
 	// A fresh Config, not a copy: Config holds atomic.Pointer caches (no copy).
