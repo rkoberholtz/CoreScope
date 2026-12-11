@@ -131,8 +131,14 @@ class Scenario(unittest.TestCase):
         self.clone()
         return ff.plan(lambda n: dict(self.pr), ".github/fork/features.txt", "README.md")
 
-    def merge_all(self, result):
-        for ref in ["upstream/master", *result["refs"]]:
+    def run_plan_at(self, tag):
+        """The plan with deploy held at upstream release tag."""
+        self.clone()
+        sh(self.work, "fetch", "-q", "upstream", "+refs/tags/v*:refs/tags/v*")
+        return ff.plan(lambda n: dict(self.pr), ".github/fork/features.txt", "README.md", upstream=tag)
+
+    def merge_all(self, result, upstream="upstream/master"):
+        for ref in [upstream, *result["refs"]]:
             sh(self.work, "merge", "-q", "--no-edit", ref)
 
     # ── cases ──
@@ -212,7 +218,52 @@ class Scenario(unittest.TestCase):
         r = self.run_plan()
         self.assertEqual(r["refs"], ["origin/feat/other", "origin/feat/pic"])
         self.assertEqual(r["retired"], [])
-        self.assertTrue(any(lvl == "warning" and "does not have it yet" in n for lvl, n in r["notes"]))
+        self.assertTrue(any(lvl == "warning" and "not in a release yet" in n for lvl, n in r["notes"]))
+
+    # ── held at a release tag ──
+    def test_head_on_unreleased_upstream_is_held_at_the_mirror(self):
+        sh(self.up, "tag", "v1.0.0", self.base)
+        v1 = self.pr_head({"pic.js": "v1\n"})
+        self.carry(v1)
+        unreleased = commit(self.up, "unreleased", {"app.txt": "app 2\n"})
+        self.pr_head({"pic.js": "v2\n"}, parent=unreleased, msg="pr rebased")
+        r = self.run_plan_at("v1.0.0")
+        self.assertEqual(r["refs"], ["origin/feat/other", "origin/feat/pic"])
+        self.assertEqual(r["mirrors"], {})
+        self.assertTrue(any(lvl == "warning" and "not in a release yet" in n for lvl, n in r["notes"]))
+        self.assertEqual(sh(self.work, "log", "-1", "--format=%s"), sh(self.fork, "log", "-1", "--format=%s", "deploy"),
+                         "no replace commit for a held head")
+        self.merge_all(r, "v1.0.0")
+        self.assertEqual(read(self.work, "pic.js"), "v1\n")
+        self.assertEqual(read(self.work, "app.txt"), "app\n", "unreleased upstream came in")
+
+    def test_head_on_the_release_merges_while_master_moved_on(self):
+        sh(self.up, "tag", "v1.0.0", self.base)
+        commit(self.up, "unreleased", {"app.txt": "app 2\n"})
+        head = self.pr_head({"pic.js": "v1\n"})
+        r = self.run_plan_at("v1.0.0")
+        self.assertEqual(r["refs"], ["origin/feat/other", "refs/fork/pr-7"])
+        self.assertEqual(r["mirrors"], {"feat/pic": head})
+        self.merge_all(r, "v1.0.0")
+        self.assertEqual(read(self.work, "pic.js"), "v1\n")
+        self.assertEqual(read(self.work, "app.txt"), "app\n")
+
+    def test_merged_upstream_retires_only_once_released(self):
+        sh(self.up, "tag", "v1.0.0", self.base)
+        v1 = self.pr_head({"pic.js": "v1\n"})
+        self.carry(v1)
+        squash = commit(self.up, "feat: pictures (#7)", {"pic.js": "final\n"})
+        self.pr.update(state="closed", merged=True, merge_commit_sha=squash)
+        r = self.run_plan_at("v1.0.0")
+        self.assertEqual(r["retired"], [])
+        self.assertEqual(r["refs"], ["origin/feat/other", "origin/feat/pic"])
+        self.assertTrue(any(lvl == "warning" and "not in a release yet" in n for lvl, n in r["notes"]))
+        sh(self.up, "tag", "v1.1.0", squash)
+        shutil.rmtree(self.work)
+        r = self.run_plan_at("v1.1.0")
+        self.assertEqual(r["retired"], ["feat/pic"])
+        self.merge_all(r, "v1.1.0")
+        self.assertEqual(read(self.work, "pic.js"), "final\n")
 
     def test_closed_without_merging_keeps_the_mirror(self):
         v1 = self.pr_head({"pic.js": "v1\n"})

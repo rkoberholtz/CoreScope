@@ -9,14 +9,15 @@
 
 **Image:** `ghcr.io/rkoberholtz/corescope:latest` (amd64 only). Once a day, and on
 each push to `deploy`, the [`fork-nightly`](.github/workflows/fork-nightly.yml)
-workflow merges upstream's `master` and the features below
+workflow merges upstream's newest release (its highest `vX.Y.Z` tag, never
+unreleased `master` commits) and the features below
 ([`features.txt`](.github/fork/features.txt)) into `deploy`, then runs upstream's own
 Go, race and E2E test jobs on the result. Only a build that passes is published as
 `:latest`, `:<commit>` and `:<version>`, with a
 [release](https://github.com/rkoberholtz/CoreScope/releases) `build-<commit>` listing
 what changed since the previous image. After a merge conflict or a failed test,
-`:latest` stays on the last good image, and the badge above turns red. The version reads
-`v3.15.0-37-g15e2d2a4+rkoberholtz`, upstream's `git describe` plus the fork's name.
+`:latest` stays on the last good image, and the badge above turns red. The version reads like
+`v3.21.0+rkoberholtz`, upstream's `git describe` plus the fork's name.
 To go back to upstream, use `ghcr.io/kpa-clawbot/corescope:latest` and recreate
 the container.
 
@@ -67,8 +68,9 @@ What the fork adds:
   [#2557](https://github.com/Kpa-clawbot/CoreScope/pull/2557), carried here
   before upstream merges it. Channels draws `im:`, `im3:` and `im4:` pictures
   sent on MeshCore channels, including those sent as channel data; Packets and
-  Live show `[Image]`. The build merges the PR's latest commits each run, and
-  removes this entry and the carried copy by itself once upstream merges it.
+  Live show `[Image]`. The build merges the PR's latest commits each run (unless
+  they are based on unreleased upstream), and removes this entry and the carried
+  copy by itself once an upstream release contains it.
 - **Live media window**, fork-only (branch: `feat/live-media`): a **Media** toggle
   on the Live page opens a panel of the pictures (MCOimg) and meshseq tunes sent
   on the mesh, newest first. Tunes play by themselves, one after another, every

@@ -1,6 +1,7 @@
 name: Nightly fork image
 
-# Fork-only. Once a day, on a push to deploy, or by hand: merge upstream/master
+# Fork-only. Once a day, on a push to deploy, or by hand: merge upstream's newest
+# release (the highest vX.Y.Z tag on master, never untagged master commits)
 # and the features in .github/fork/features.txt into deploy, run upstream's own test jobs (read from deploy.yml by
 # .github/fork/run-upstream-job.py) on the result, build the amd64 image, and
 # only when everything passed move deploy forward and publish :<sha> + :latest,
@@ -18,8 +19,8 @@ name: Nightly fork image
 # A feature can be an open upstream pull request (`<branch> pr=<n>`): each run
 # merges the PR's latest head, and once upstream merges the PR the feature is
 # retired (taken back out of deploy, its line and README entry removed) so the
-# version upstream merged comes in with upstream/master. A head that touches CI
-# or build files is not merged. See .github/fork/fork_features.py.
+# version upstream merged comes in with the release that contains it. A head
+# that touches CI or build files, or is based on unreleased upstream, is not merged. See .github/fork/fork_features.py.
 #
 # Nothing is pushed to deploy or the registry on a merge conflict or a failed
 # test; :latest stays on the last good image. GitHub emails a failed scheduled
@@ -101,12 +102,20 @@ jobs:
           # This fork's published builds: the changelog's baseline.
           git fetch --no-tags origin '+refs/tags/build-*:refs/tags/build-*'
           before=$(git rev-parse HEAD)
-          # The features to merge after upstream/master. Carried PRs: fetches
+          # The release deploy is built on: upstream's newest vX.Y.Z on master.
+          tag=$(git tag -l 'v*' --merged upstream/master --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          if [ -z "$tag" ]; then
+            echo "::error::No vX.Y.Z release tag found on upstream/master"
+            exit 1
+          fi
+          echo "upstream_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Upstream release: \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          # The features to merge after the release. Carried PRs: fetches
           # their heads, and may commit a retire or replace step on deploy.
-          python .github/fork/fork_features.py --out "$RUNNER_TEMP/plan"
+          python .github/fork/fork_features.py --upstream "$tag" --out "$RUNNER_TEMP/plan"
           refs=$(sed -n 's/^refs=//p' "$RUNNER_TEMP/plan")
           grep -E '^(mirrors|retired)=' "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
-          for ref in upstream/master $refs; do
+          for ref in "$tag" $refs; do
             if ! git merge --no-edit "$ref"; then
               echo "::error::Merging $ref into deploy conflicts in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
               {
@@ -119,12 +128,27 @@ jobs:
               exit 1
             fi
           done
+          # Hold at the release: no merged feature may bring in upstream commits
+          # the release lacks (e.g. a feature branch with upstream/master merged
+          # into it). Upstream commits deploy already had before this run pass.
+          unreleased=$(comm -12 <(git rev-list HEAD "^$before" "^$tag" | sort) \
+                                <(git rev-list upstream/master "^$tag" | sort))
+          if [ -n "$unreleased" ]; then
+            echo "::error::The merge brings in upstream commits not in $tag: $(echo $unreleased | cut -c1-200)"
+            {
+              echo "### Unreleased upstream"
+              echo "A feature brings in upstream commits that are not in \`$tag\`. Nothing was pushed; \`:latest\` is unchanged."
+              echo "Merge the release tag, not upstream/master, into feature branches."
+              echo '```'; git log --oneline --no-walk $unreleased | head -20; echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           sha=$(git rev-parse HEAD)
           short=$(git rev-parse --short=8 HEAD)
-          # Upstream's own describe string for the upstream commit (v3.15.0, or
-          # v3.15.0-38-g15e2d2a4 past it), plus the fork as semver build
-          # metadata. perf.js reads the +owner to link commits to this fork.
-          app_version="$(git describe --tags --abbrev=8 --match 'v*' upstream/master)+$VERSION_SUFFIX"
+          # Upstream's own describe string for the upstream commit deploy holds
+          # (v3.15.0, or v3.15.0-38-g15e2d2a4 past it), plus the fork as semver
+          # build metadata. perf.js reads the +owner to link commits to this fork.
+          app_version="$(git describe --tags --abbrev=8 --match 'v*' "$(git merge-base HEAD upstream/master)")+$VERSION_SUFFIX"
           build=true
           if [ "$sha" = "$before" ] && [ "$FORCE" != "true" ] \
              && docker manifest inspect "$IMAGE:$short" > /dev/null 2>&1; then

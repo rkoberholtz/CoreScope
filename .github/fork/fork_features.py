@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Plan fork-nightly's feature merges, carrying upstream pull requests until upstream merges them.
 
-Usage, in the merge job on deploy, after `git fetch upstream master`:
-  python3 .github/fork/fork_features.py --out "$GITHUB_OUTPUT"
+Usage, in the merge job on deploy, after fetching upstream's master and tags:
+  python3 .github/fork/fork_features.py --upstream "$tag" --out "$GITHUB_OUTPUT"
+
+--upstream is the upstream release deploy is built on (the newest vX.Y.Z tag);
+the fork takes nothing from upstream/master past it.
 
 .github/fork/features.txt lists the features, one per line: a branch of this
 fork, or `<branch> pr=<number>` for an open pull request on upstream that the
@@ -15,18 +18,20 @@ refs/pull/<n>/head on upstream):
             pushed or rebased, so it no longer contains the mirror), first take
             the old version out of deploy: one commit applying the reverse of
             its net change. Then merging the new head cannot clash with it.
-  merged    once upstream/master holds the merge, retire the feature in one
+  merged    once the release holds the merge, retire the feature in one
             commit: the reverse of its net change, its line in features.txt
-            and its README entry. Merging upstream/master then brings in the
+            and its README entry. Merging the release then brings in the
             version upstream merged, however it changed in review. The mirror
             branch is deleted after the build is published.
-  closed, or merged but not in upstream/master yet: keep the mirror version.
+  closed, or merged but not in a release yet: keep the mirror version.
 A head that changes CI or build files (.github/ other than workflows/deploy.yml,
 deploy.yml's triggers, Dockerfile*, .dockerignore) is not merged: the mirror
 version is kept and the run warns. The fork's own workflow and tooling run with
-a push token, so a carried PR never gets to change them.
+a push token, so a carried PR never gets to change them. A head based on
+upstream commits that are not in the release yet is not merged either: the
+mirror version is kept until a release contains its base.
 
-Outputs (GITHUB_OUTPUT): refs (to merge after upstream/master, in order),
+Outputs (GITHUB_OUTPUT): refs (to merge after the release, in order),
 mirrors (branch=sha to move after publishing), retired (branches to delete).
 Notes go to stdout as ::notice:: or ::warning:: and to the step summary.
 """
@@ -180,7 +185,9 @@ def github_pr(number, token=None, repo=UPSTREAM_REPO):
 # ── the plan ────────────────────────────────────────────────────────────────
 
 def plan(get_pr, features_path=FEATURES, readme_path="README.md",
-         upstream="upstream/master", upstream_remote="upstream", origin="origin"):
+         upstream="upstream/master", upstream_remote="upstream", origin="origin",
+         upstream_master="upstream/master"):
+    """upstream: the release deploy is built on; upstream_master: upstream's master."""
     with open(features_path, encoding="utf-8") as f:
         features = parse_features(f.read())
     refs, mirrors, retired, notes = [], {}, [], []
@@ -207,13 +214,13 @@ def plan(get_pr, features_path=FEATURES, readme_path="README.md",
                 git("add", path)
             commit(f"fork: retire {branch}: upstream merged {label}\n\n"
                    f"Takes the carried version back out of deploy and drops its features.txt line\n"
-                   f"and README entry; merging upstream/master brings in the version upstream merged.")
+                   f"and README entry; merging the release brings in the version upstream merged.")
             retired.append(branch)
             notes.append(("notice", f"Retired {branch}: upstream merged {label}."))
             continue
 
         if pr["state"] != "open":
-            why = "merged upstream, but upstream/master does not have it yet" if pr["merged"] else "closed without merging"
+            why = "merged upstream, but not in a release yet" if pr["merged"] else "closed without merging"
             notes.append(("warning", f"{branch}: {label} is {why}; keeping the version last merged."))
             if mirror:
                 refs.append(mirror_ref)
@@ -226,6 +233,12 @@ def plan(get_pr, features_path=FEATURES, readme_path="README.md",
         if bad:
             notes.append(("warning", f"{branch}: {label} at {head[:8]} changes CI or build files ({', '.join(bad)}); "
                                      f"not merged, keeping the version last merged. Review the PR by hand."))
+            if mirror:
+                refs.append(mirror_ref)
+            continue
+        if not is_ancestor(net_base(head, upstream_master), upstream):
+            notes.append(("warning", f"{branch}: {label} at {head[:8]} is based on upstream commits not in a "
+                                     f"release yet; not merged, keeping the version last merged."))
             if mirror:
                 refs.append(mirror_ref)
             continue
@@ -246,6 +259,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--features", default=FEATURES)
     ap.add_argument("--readme", default="README.md")
+    ap.add_argument("--upstream", default="upstream/master",
+                    help="the upstream release deploy is built on (a vX.Y.Z tag)")
     ap.add_argument("--out", help="file to append name=value outputs to (GITHUB_OUTPUT)")
     ap.add_argument("--branches", action="store_true", help="print the listed branches and exit")
     args = ap.parse_args(argv)
@@ -254,7 +269,7 @@ def main(argv=None):
             print(" ".join(x["branch"] for x in parse_features(f.read())))
         return 0
     token = os.environ.get("GITHUB_TOKEN")
-    result = plan(lambda n: github_pr(n, token), args.features, args.readme)
+    result = plan(lambda n: github_pr(n, token), args.features, args.readme, upstream=args.upstream)
     lines = [f"refs={' '.join(result['refs'])}",
              f"mirrors={' '.join(f'{b}={s}' for b, s in result['mirrors'].items())}",
              f"retired={' '.join(result['retired'])}"]
