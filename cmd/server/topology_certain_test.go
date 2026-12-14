@@ -2,8 +2,10 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -140,18 +142,63 @@ func TestTopologyDropsPathWithUncertainHop(t *testing.T) {
 
 // A prefix shared with a retired repeater (inactive_nodes, not in nodes) is
 // not certain, as in certain liveness: AQUA's 2-byte paths name nobody while
-// its 3-byte paths still count.
+// its 3-byte paths still count. One silent for longer than
+// packetpath.RetiredRelayWindow does not matter.
 func TestTopologyRetiredNamesakeIsNotCertain(t *testing.T) {
+	for days, want := range map[int]int{13: 1, 15: 2} {
+		store := topologyStoreWith(t, [][3]interface{}{
+			{1, 2, `["0735","99aa"]`},
+			{1, 2, `["0735bc","99aabb"]`},
+		},
+			`CREATE TABLE inactive_nodes (public_key TEXT PRIMARY KEY, name TEXT, role TEXT, lat REAL, lon REAL, last_seen TEXT)`,
+			fmt.Sprintf(`INSERT INTO inactive_nodes (public_key, name, role, last_seen)
+				VALUES ('0735ee0000000000aabbccdd', 'OLD', 'Repeater', strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '-%d days'))`, days),
+		)
+		result := store.computeAnalyticsTopology("", "", TimeWindow{})
+		if c := repeaterCounts(result)["AQUA"]; c != want {
+			t.Errorf("namesake retired %d days ago: AQUA counted %d times, want %d", days, c, want)
+		}
+	}
+}
+
+// An advert's sender is no relay of it and a packet visits a node once, so a
+// hop with such a prefix is another node: uncertain, as in live ingest.
+func TestTopologyFollowsOneVisitRule(t *testing.T) {
 	store := topologyStoreWith(t, [][3]interface{}{
 		{1, 2, `["0735","99aa"]`},
-		{1, 2, `["0735bc","99aabb"]`},
-	},
-		`CREATE TABLE inactive_nodes (public_key TEXT PRIMARY KEY, name TEXT, role TEXT, lat REAL, lon REAL, last_seen TEXT)`,
-		`INSERT INTO inactive_nodes (public_key, name, role) VALUES ('0735ee0000000000aabbccdd', 'OLD', 'Repeater')`,
-	)
+		{1, 2, `["0735","99aa","0735"]`}, // AQUA twice
+	})
+	flood, advert := 1, 4
+	store.mu.Lock() // Load still builds its indexes in the background
+	store.packets = append(store.packets, &StoreTx{ID: 3, Hash: "own", RouteType: &flood, PayloadType: &advert,
+		FirstSeen: store.packets[0].FirstSeen, PathJSON: `["99aa","0735"]`,
+		DecodedJSON: `{"type":"ADVERT","pubKey":"0735BC6DDA4D1122AABBCCDD"}`}) // AQUA's own advert
+	store.mu.Unlock()
 	result := store.computeAnalyticsTopology("", "", TimeWindow{})
+	if c := repeaterCounts(result); c["AQUA"] != 1 || c["BETA"] != 1 {
+		t.Errorf("counts = %v, want AQUA 1 and BETA 1: only the first path is certain", c)
+	}
+}
 
-	if c := repeaterCounts(result)["AQUA"]; c != 1 {
-		t.Errorf("AQUA counted %d times, want 1: 0735 is shared with a retired repeater", c)
+// A region's Topology rests on the paths its own observers received, and its
+// reach lists only them.
+func TestTopologyRegionUsesItsOwnObservations(t *testing.T) {
+	store := topologyStoreWith(t, [][3]interface{}{{1, 2, `["0735","99aa"]`}}, insGamma,
+		`INSERT INTO observers (id, name, iata) VALUES ('obs1', 'Obs1', 'BRU'), ('obs2', 'Obs2', 'AMS')`,
+		`INSERT INTO observations (id, transmission_id, observer_id, observer_name, direction, snr, rssi, score, path_json, timestamp)
+			VALUES (100, 1, 'obs2', 'Obs2', 'RX', 7, -60, 5, '["0735","cc33","99aa"]', '2026-01-01T00:01:00Z')`)
+	result := store.computeAnalyticsTopology("BRU", "", TimeWindow{})
+	if got := repeaterCounts(result); len(got) != 2 || got["AQUA"] != 1 || got["BETA"] != 1 {
+		t.Errorf("BRU repeaters = %v, want AQUA and BETA once: GAMMA is only in the path AMS received", got)
+	}
+	b, err := json.Marshal(result["observers"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "Obs1") || strings.Contains(string(b), "Obs2") {
+		t.Errorf("BRU observers = %s, want Obs1 alone", b)
+	}
+	if got := repeaterCounts(store.computeAnalyticsTopology("ZZZ", "", TimeWindow{})); len(got) != 0 {
+		t.Errorf("a region without observers lists %v", got)
 	}
 }
