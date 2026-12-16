@@ -73,14 +73,18 @@ func mcoImageText(dataType int, blob []byte) (sender, text string, ok bool) {
 	return string(name), text, true
 }
 
-// setMcoImageText gives a decrypted GRP_DATA picture the same text and
-// sender fields a GRP_TXT channel message has ("Sender: im3:…"). Other
-// GRP_DATA payloads are left untouched.
+// setMcoImageText gives a decrypted GRP_DATA picture, or a meshseq tune
+// (meshseq_datagram.go), the same text and sender fields a GRP_TXT channel
+// message has ("Sender: im3:…", "Sender: sq1:…"). Other GRP_DATA payloads
+// are left untouched.
 func setMcoImageText(p *Payload, blob []byte) {
 	if p.DataType == nil {
 		return
 	}
 	sender, text, ok := mcoImageText(*p.DataType, blob)
+	if !ok {
+		sender, text, ok = meshseqText(*p.DataType, blob)
+	}
 	if !ok {
 		return
 	}
@@ -103,11 +107,17 @@ const (
 )
 
 // backfillMcoImageText converts GRP_DATA pictures stored before mcoimg.go
-// existed: same text/sender and channel_hash as a newly ingested one. Only
-// decrypted GRP_DATA rows of the two MCOimg data types are read, in id-cursor
-// batches; each batch's updates are one transaction under writerMu, as the
-// content-hash migration does. Rows that are not pictures are left as they are.
+// existed: same text/sender and channel_hash as a newly ingested one.
 func (s *Store) backfillMcoImageText(ctx context.Context) error {
+	return s.backfillGrpDataText(ctx, mcoImageBackfillName, mcoImageAppDataType, mcoImageLegacyDataType)
+}
+
+// backfillGrpDataText gives stored GRP_DATA rows of the given data types the
+// channel text setMcoImageText gives new ones. Only rows still without a
+// channel_hash are read, in id-cursor batches; each batch's updates are one
+// transaction under writerMu, as the content-hash migration does. Rows that
+// don't convert are left as they are.
+func (s *Store) backfillGrpDataText(ctx context.Context, name string, dataTypes ...int) error {
 	type update struct {
 		id      int64
 		decoded string
@@ -119,12 +129,16 @@ func (s *Store) backfillMcoImageText(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		args := []interface{}{PayloadGRP_DATA, lastID}
+		for _, dt := range dataTypes {
+			args = append(args, dt)
+		}
+		args = append(args, mcoImageBackfillBatch)
 		rows, err := s.db.QueryContext(ctx, `
 			SELECT id, decoded_json FROM transmissions
 			WHERE payload_type = ? AND channel_hash IS NULL AND id > ?
-			  AND json_extract(decoded_json, '$.dataType') IN (?, ?)
-			ORDER BY id LIMIT ?`,
-			PayloadGRP_DATA, lastID, mcoImageAppDataType, mcoImageLegacyDataType, mcoImageBackfillBatch)
+			  AND json_extract(decoded_json, '$.dataType') IN (?`+strings.Repeat(", ?", len(dataTypes)-1)+`)
+			ORDER BY id LIMIT ?`, args...)
 		if err != nil {
 			return err
 		}
@@ -148,7 +162,7 @@ func (s *Store) backfillMcoImageText(ctx context.Context) error {
 			return err
 		}
 		if len(updates) > 0 {
-			err := s.WriterTx("mcoimg_backfill", func(tx *sql.Tx) error {
+			err := s.WriterTx(name, func(tx *sql.Tx) error {
 				for _, u := range updates {
 					if _, err := tx.Exec(
 						`UPDATE transmissions SET decoded_json = ?, channel_hash = ? WHERE id = ? AND channel_hash IS NULL`,
@@ -167,12 +181,13 @@ func (s *Store) backfillMcoImageText(ctx context.Context) error {
 			break
 		}
 	}
-	log.Printf("[migration/async] %s: %d GRP_DATA pictures given channel text", mcoImageBackfillName, converted)
+	log.Printf("[migration/async] %s: %d GRP_DATA rows given channel text", name, converted)
 	return nil
 }
 
 // mcoImageFromDecodedJSON re-decodes a stored GRP_DATA payload: ok is true
-// when it is a decrypted MCOimg picture, with p carrying its new text.
+// when it is a decrypted MCOimg picture or meshseq tune, with p carrying its
+// new text.
 func mcoImageFromDecodedJSON(decodedJSON string) (p Payload, ok bool) {
 	if json.Unmarshal([]byte(decodedJSON), &p) != nil {
 		return p, false
