@@ -79,6 +79,13 @@ What the fork adds:
   click before sound, so after a reload the panel waits for one. Built on
   `feat/meshseq`; pictures need the MCOimg feature above. See
   [Media window](docs/user-guide/live.md#media-window).
+- **meshseq tunes sent as channel data**, fork-only (branch: `feat/meshseq-datagram`):
+  some meshseq clients send a tune as a GRP_DATA datagram (data type `0x0180`)
+  instead of `sq1:` text. The ingestor stores it with the text and sender a
+  chat tune has, so it plays in Channels, in the Packets detail and in the Live
+  media window like any other tune; tunes received before the change are
+  converted once at startup. Built on the MCOimg feature above (its channel-data
+  path) and needs `feat/meshseq` for the player.
 - **Nightly image CI** (fork-only, on `deploy`): `.github/workflows/fork-nightly.yml`
   and `.github/fork/`. It never goes upstream.
 
