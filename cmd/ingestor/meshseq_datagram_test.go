@@ -170,6 +170,11 @@ func TestBackfillMeshseqText(t *testing.T) {
 		t.Errorf("picture row changed: %+v -> %+v", beforePicture, after)
 	}
 
+	// The running server hears of the rewritten row, and of it only.
+	if feed := rewriteFeedHashes(t, s); len(feed) != 1 || feed[0] != tuneHash {
+		t.Errorf("tx_rewrite_feed: %v, want only the tune %s", feed, tuneHash)
+	}
+
 	// Idempotent: a second run leaves the converted row as it is.
 	if err := s.backfillMeshseqText(context.Background()); err != nil {
 		t.Fatal(err)
@@ -177,6 +182,28 @@ func TestBackfillMeshseqText(t *testing.T) {
 	if again := readTx(t, s.db, tuneHash); again != got {
 		t.Errorf("second run changed the row: %+v -> %+v", got, again)
 	}
+	if feed := rewriteFeedHashes(t, s); len(feed) != 1 {
+		t.Errorf("second run added feed rows: %v", feed)
+	}
+}
+
+// rewriteFeedHashes lists the transmissions tx_rewrite_feed names, in order.
+func rewriteFeedHashes(t *testing.T, s *Store) []string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT t.hash FROM tx_rewrite_feed f JOIN transmissions t ON t.id = f.tx_id ORDER BY f.id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 func TestBackfillMeshseqTextScheduledAtBoot(t *testing.T) {
