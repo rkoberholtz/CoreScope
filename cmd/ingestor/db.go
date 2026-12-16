@@ -265,6 +265,15 @@ func OpenStoreWithInterval(dbPath string, sampleIntervalSec int) (_ *Store, err 
 		log.Printf("[migration/async] scheduling %s failed: %v", mcoImageBackfillName, err)
 	}
 
+	// meshseq tunes sent as channel data (GRP_DATA 0x0180) and stored before
+	// meshseq_datagram.go: the same, under their own name so they convert on
+	// an install that already ran the picture backfill.
+	// PREFLIGHT: async=true reason="rewrites decoded_json/channel_hash of GRP_DATA 0x0180 rows only; 500-row id-cursor reads, one writerMu transaction per batch"
+	if err := s.RunAsyncMigration(context.Background(), meshseqBackfillName,
+		func(ctx context.Context, _ *sql.DB) error { return s.backfillMeshseqText(ctx) }); err != nil {
+		log.Printf("[migration/async] scheduling %s failed: %v", meshseqBackfillName, err)
+	}
+
 	// A missing/failed completion lookup leaves preservation enabled. This
 	// lifecycle state is restored on restart, independently of main's startup.
 	var evidenceStatus string
