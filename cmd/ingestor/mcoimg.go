@@ -114,9 +114,10 @@ func (s *Store) backfillMcoImageText(ctx context.Context) error {
 
 // backfillGrpDataText gives stored GRP_DATA rows of the given data types the
 // channel text setMcoImageText gives new ones. Only rows still without a
-// channel_hash are read, in id-cursor batches; each batch's updates are one
-// transaction under writerMu, as the content-hash migration does. Rows that
-// don't convert are left as they are.
+// channel_hash are read, in id-cursor batches; each batch's updates, and a
+// tx_rewrite_feed row for every row rewritten (so the running server sees it
+// without a restart), are one transaction under writerMu, as the content-hash
+// migration does. Rows that don't convert are left as they are.
 func (s *Store) backfillGrpDataText(ctx context.Context, name string, dataTypes ...int) error {
 	type update struct {
 		id      int64
@@ -164,9 +165,20 @@ func (s *Store) backfillGrpDataText(ctx context.Context, name string, dataTypes 
 		if len(updates) > 0 {
 			err := s.WriterTx(name, func(tx *sql.Tx) error {
 				for _, u := range updates {
-					if _, err := tx.Exec(
+					res, err := tx.Exec(
 						`UPDATE transmissions SET decoded_json = ?, channel_hash = ? WHERE id = ? AND channel_hash IS NULL`,
-						u.decoded, u.channel, u.id); err != nil {
+						u.decoded, u.channel, u.id)
+					if err != nil {
+						return err
+					}
+					if n, err := res.RowsAffected(); err != nil {
+						return err
+					} else if n == 0 {
+						continue // converted meanwhile by a newer ingest; that one stands
+					}
+					// The running server reloads the row from the feed
+					// (cmd/server/tx_rewrite_feed.go), as for key_backfill.go.
+					if _, err := tx.Exec(`INSERT INTO tx_rewrite_feed(tx_id) VALUES(?)`, u.id); err != nil {
 						return err
 					}
 				}

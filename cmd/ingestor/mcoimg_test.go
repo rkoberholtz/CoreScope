@@ -277,6 +277,10 @@ func TestBackfillMcoImageText(t *testing.T) {
 	if after := readTx(t, s.db, otherHash); after != beforeOther {
 		t.Errorf("non-picture row changed: %+v -> %+v", beforeOther, after)
 	}
+	// The running server hears of the two pictures (meshseq_datagram_test.go).
+	if feed := rewriteFeedHashes(t, s); len(feed) != 2 || feed[0] != v3Hash || feed[1] != v2Hash {
+		t.Errorf("tx_rewrite_feed: %v, want the two pictures", feed)
+	}
 
 	// Idempotent: a second run finds nothing left to convert.
 	if err := s.backfillMcoImageText(context.Background()); err != nil {
