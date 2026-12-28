@@ -17,7 +17,7 @@ Go, race and E2E test jobs on the result. Only a build that passes is published 
 [release](https://github.com/rkoberholtz/CoreScope/releases) `build-<commit>` listing
 what changed since the previous image. After a merge conflict or a failed test,
 `:latest` stays on the last good image, and the badge above turns red. The version reads like
-`v3.21.0+rkoberholtz`, upstream's `git describe` plus the fork's name.
+`v3.22.0+rkoberholtz`, upstream's `git describe` plus the fork's name.
 To go back to upstream, use `ghcr.io/kpa-clawbot/corescope:latest` and recreate
 the container.
 
@@ -56,12 +56,12 @@ What the fork adds:
   Nothing plays until you click; the player loads only when a tune is on
   screen. Uses code
   from meshseq: its reference decoder and synth
-  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/b6d3bd3d0bb806ae0de4eea20dd1321f6ce0872d/site/sq1-player.js)
-  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/b6d3bd3d0bb806ae0de4eea20dd1321f6ce0872d/test-vectors.json),
-  copied unchanged from commit `b6d3bd3d` (meshseq 1.0.0, the stable format: chords, fast arps,
-  swing, glide and a message, and meshseq's rules for finding tunes in a
+  [`site/sq1-player.js`](https://github.com/gurton-thego/meshseq/blob/8d4254dd203b8d7356a1688e875f3a968b2f439e/site/sq1-player.js)
+  and its [test vectors](https://github.com/gurton-thego/meshseq/blob/8d4254dd203b8d7356a1688e875f3a968b2f439e/test-vectors.json),
+  copied unchanged from commit `8d4254dd` (meshseq 1.1.0: chords, fast arps,
+  swing, glide, vibrato and a message, and meshseq's rules for finding tunes in a
   message; MIT licence, kept with the copy in
-  `public/vendor/meshseq-b6d3bd3d/`). See
+  `public/vendor/meshseq-8d4254dd/`). See
   [Tunes (meshseq)](docs/user-guide/channels.md#tunes-meshseq).
 - **MCOimg chat images**, by [kyleyankan](https://github.com/kyleyankan)
   (branch: `feat/mcoimg`): upstream pull request
