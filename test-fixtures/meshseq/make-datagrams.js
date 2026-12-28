@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const here = __dirname;
-const player = process.argv[2] || path.join(here, '../../public/vendor/meshseq-b6d3bd3d/sq1-player.js');
+const player = process.argv[2] || path.join(here, '../../public/vendor/meshseq-8d4254dd/sq1-player.js');
 const SQ1 = require(path.resolve(player));
 const vectors = JSON.parse(fs.readFileSync(process.argv[3] || path.join(here, 'test-vectors.json'), 'utf8')).vectors;
 
@@ -29,8 +29,9 @@ function expect(blob) {
 const cases = [];
 function add(name, blob) { cases.push(Object.assign({ name: name, blobHex: hex(blob) }, expect(blob))); }
 
-// every vector given as payload bytes, wrapped as the player wraps it
-vectors.filter((v) => v.hex).forEach((v, i) => add('vector ' + i + ': ' + v.name, SQ1.wrapDatagram(fromHex(v.hex), 'Eve', T)));
+// every vector given as payload bytes, wrapped as the player wraps it (named, not
+// numbered: a meshseq release can add vectors anywhere in the list)
+vectors.filter((v) => v.hex).forEach((v) => add('vector: ' + v.name, SQ1.wrapDatagram(fromHex(v.hex), 'Eve', T)));
 const tune = fromHex(vectors.find((v) => v.hex && v.text).hex);
 add('no name', SQ1.wrapDatagram(tune, '', T));
 add('time zero', SQ1.wrapDatagram(tune, 'Eve', 0));

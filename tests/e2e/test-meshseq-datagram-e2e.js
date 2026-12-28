@@ -32,7 +32,7 @@ const EVE = ROWS['-1000302'];
 const PEGGY = ROWS['-1000303'];
 const OSCAR = ROWS['-1000304'];
 const CASES = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'datagrams.json'), 'utf8')).cases;
-const RINGTONE = CASES.find((c) => c.name === 'vector 35: demo: ringtone').text;
+const RINGTONE = CASES.find((c) => c.name === 'vector: demo: ringtone').text;
 
 let passed = 0, failed = 0;
 async function step(name, fn) {

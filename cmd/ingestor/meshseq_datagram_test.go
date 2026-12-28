@@ -266,8 +266,8 @@ func TestMeshseqDatagramSeed(t *testing.T) {
 	add(-1000301, 40, "15006d6573687365712d64672d31", "6d73712d64672d31", 5,
 		`{"type":"CHAN","channel":"`+channel+`","decryptionStatus":"decrypted","text":"Dave: plain text next to the datagram tunes","sender":"Dave"}`, channel)
 	for i, d := range []struct{ name, caseName string }{
-		{"Eve", "vector 35: demo: ringtone"},
-		{"Peggy", "vector 37: demo: traveler"},
+		{"Eve", "vector: demo: ringtone"},
+		{"Peggy", "vector: demo: traveler"},
 		{"Oscar", "another app (MCOimg 0x13)"},
 	} {
 		blob := cases[d.caseName].blob(t)
