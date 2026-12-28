@@ -21,7 +21,7 @@ const assert = require('assert');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'meshseq.js'), 'utf8');
-const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-b6d3bd3d', 'sq1-player.js'), 'utf8');
+const PLAYER = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'meshseq-8d4254dd', 'sq1-player.js'), 'utf8');
 const VECTORS = JSON.parse(fs.readFileSync(path.join(ROOT, 'test-fixtures', 'meshseq', 'test-vectors.json'), 'utf8')).vectors;
 
 let passed = 0, failed = 0;
@@ -86,10 +86,10 @@ test('the vectors are there: ' + TUNES.length + ' texts, ' + REJECTS.length + ' 
   assert.ok(TUNES.length >= 20 && REJECTS.length >= 5);
 });
 
-test('the vendored player is meshseq 1.0.0, in the folder meshseq.js loads', () => {
+test('the vendored player is meshseq 1.1.0, in the folder meshseq.js loads', () => {
   const { ctx, MS } = sandbox();
-  assert.strictEqual(ctx.SQ1.VERSION, '1.0.0');
-  assert.strictEqual(MS.VENDOR_DIR, 'vendor/meshseq-b6d3bd3d/');
+  assert.strictEqual(ctx.SQ1.VERSION, '1.1.0');
+  assert.strictEqual(MS.VENDOR_DIR, 'vendor/meshseq-8d4254dd/');
 });
 
 test('detect accepts every vector text, and surrounding space', () => {
@@ -136,6 +136,19 @@ test('every vector decodes through the module to its tempo and length', () => {
     assert.strictEqual(info.voices, v.expect.voices.filter((x) => x.notes.length).length - grouped, v.name + ' voices');
     assert.strictEqual(info.message, v.expect.message || '', v.name + ' message');
     assert.strictEqual(info.drums, !!(v.expect.drums && JSON.stringify(v.expect.drums).match(/\d/)), v.name + ' drums');
+  }
+});
+
+test('meshseq 1.1: vibrato (extension 11) reaches the song that is played', () => {
+  const vibs = TUNES.filter((v) => (v.expect.voices || []).some((x) => x.vibrato));
+  assert.ok(vibs.length >= 4, 'vectors with vibrato: ' + vibs.length);
+  const { MS, SQ1 } = sandbox();
+  for (const v of vibs) {
+    assert.ok(MS.html(v.text), v.name + ': no player');
+    const parts = SQ1.decodeText(v.text).parts;
+    v.expect.voices.forEach((x, k) => {
+      assert.strictEqual(JSON.stringify(parts[k].vib), JSON.stringify(x.vibrato), v.name + ' voice ' + (k + 1));
+    });
   }
 });
 
