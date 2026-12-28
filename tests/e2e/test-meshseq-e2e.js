@@ -325,6 +325,11 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const d = await page.$eval('.detail-message', (el) => ({ text: el.textContent, info: el.querySelector('.sq1-info').textContent,
       hidden: el.querySelector('.sq1-text').hidden }));
     assert(/Eve:/.test(d.text) && d.info === '0:03 · 115 bpm · 1 voice' && d.hidden === true, JSON.stringify(d));
+    // Strips are painted on the frame after the player's markup.
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.detail-message .sq1-roll canvas');
+      return c && c.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((x) => x > 0);
+    }, null, { timeout: 5000 });
     const strip = await stripOf(null, '.detail-message');
     assert(strip.drawn > 0 && JSON.stringify(strip.voices) === JSON.stringify(['sawtooth lead']), 'no strip in the detail pane: ' + JSON.stringify(strip));
     await page.click('.detail-message .sq1-text-btn');
