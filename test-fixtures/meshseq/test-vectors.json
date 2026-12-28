@@ -1,5 +1,5 @@
 {
- "about": "Test vectors for sq1 codec revision 4. Each vector gives an sq1: text (or raw payload bytes as hex) and what a decoder must produce: tempo, grid, steps per bar, the sequence length in grid steps, every voice's notes as [start step, length in steps, MIDI pitch] (ties already joined), and every drum hit over the whole length as [step, kit sound 0-7, soft 0/1] following the running order, which of each pattern's hits are soft, loop: true when header bit 7 asks for repeating, any levels (0-14, in 2 dB steps below full; full is left out), and any voice groups (voice numbers, from 1), and any message (as cleaned). swung_starts (extension 8: each note's start in steps, with swing; decimals, so compare within 1e-9) and glides_from (extension 9: the pitch each note slides in from, or null), and fast_arp (extension 10: per group, its first voice, ms per step, and held: each stretch the player cycles, as [start step, length, pitches low to high]). A voice is listed when it has notes or a trailing rest (ends_at); patterns lists the patterns the running order plays; fields that are empty or at their default are left out. Vectors with expect.error must be rejected; the label only says why. A text is read canonically (see SPEC.md, Text form): its bytes must encode back to the same text. Made by tests/make_vectors.py; checked by tests/check_vectors.py and tests/check-vectors.js.",
+ "about": "Test vectors for sq1 codec revision 4. Each vector gives an sq1: text (or raw payload bytes as hex) and what a decoder must produce: tempo, grid, steps per bar, the sequence length in grid steps, every voice's notes as [start step, length in steps, MIDI pitch] (ties already joined), and every drum hit over the whole length as [step, kit sound 0-7, soft 0/1] following the running order, which of each pattern's hits are soft, loop: true when header bit 7 asks for repeating, any levels (0-14, in 2 dB steps below full; full is left out), and any voice groups (voice numbers, from 1), and any message (as cleaned). swung_starts (extension 8: each note's start in steps, with swing; decimals, so compare within 1e-9) and glides_from (extension 9: the pitch each note slides in from, or null), and fast_arp (extension 10: per group, its first voice, ms per step, and held: each stretch the player cycles, as [start step, length, pitches low to high]), and vibrato (extension 11: cents each way, Hz, and ms before it starts). A voice is listed when it has notes or a trailing rest (ends_at); patterns lists the patterns the running order plays; fields that are empty or at their default are left out. Vectors with expect.error must be rejected; the label only says why. A text is read canonically (see SPEC.md, Text form): its bytes must encode back to the same text. Made by tests/make_vectors.py; checked by tests/check_vectors.py and tests/check-vectors.js.",
  "kit": [
   "kick",
   "snare",
@@ -1346,6 +1346,352 @@
    }
   },
   {
+   "name": "extension 11: vibrato",
+   "note": "voice 1 has vibrato 30 cents deep each way at 5.5 Hz, from 300 ms into each note, so only its longer notes have it; voice 2, a flute, has depth 0: no vibrato, not even the instrument's own. Without the extension: the same notes, with the instruments' own vibrato",
+   "text": "sq1:*t#BM5~9g&.06M;\"K$utKC{tAA",
+   "hex": "4450133c51046b7989a51f4902956d0b0406551000",
+   "expect": {
+    "revision": 4,
+    "grid": 4,
+    "bpm": 120,
+    "bar_steps": 16,
+    "length_steps": 16,
+    "voices": [
+     {
+      "voice": 1,
+      "instrument": 81,
+      "lowest": 60,
+      "notes": [[0, 4, 72], [4, 2, 74], [6, 2, 76], [8, 8, 79]],
+      "vibrato": {
+       "depth": 30,
+       "rate": 5.5,
+       "delay": 300
+      }
+     },
+     {
+      "voice": 2,
+      "instrument": 73,
+      "lowest": 31,
+      "notes": [[0, 8, 48], [8, 8, 43]],
+      "vibrato": {
+       "depth": 0
+      }
+     }
+    ],
+    "drums": null
+   }
+  },
+  {
+   "name": "extension 11: entries to ignore",
+   "note": "voice 1 gets the first entry (every nibble at its top: 750 ms, 10.5 Hz, 300 cents); a second entry for voice 1, entries for voice 3 (not there) and part 15, and a leftover byte are ignored. Voice 2's depth 0 makes its delay and rate mean nothing",
+   "hex": "4450133c51046b7989a51f4902956d0b0b0fff06552655f655165001",
+   "expect": {
+    "revision": 4,
+    "grid": 4,
+    "bpm": 120,
+    "bar_steps": 16,
+    "length_steps": 16,
+    "voices": [
+     {
+      "voice": 1,
+      "instrument": 81,
+      "lowest": 60,
+      "notes": [[0, 4, 72], [4, 2, 74], [6, 2, 76], [8, 8, 79]],
+      "vibrato": {
+       "depth": 300,
+       "rate": 10.5,
+       "delay": 750
+      }
+     },
+     {
+      "voice": 2,
+      "instrument": 73,
+      "lowest": 31,
+      "notes": [[0, 8, 48], [8, 8, 43]],
+      "vibrato": {
+       "depth": 0
+      }
+     }
+    ],
+    "drums": null
+   }
+  },
+  {
+   "name": "extension 11: vibrato on a voice group",
+   "note": "the voice-groups case with vibrato on the chord part: one entry, naming the group's lowest voice, covers all four",
+   "text": "sq1:*tECM5V/b,RT])pB$PNgvC7F:C]C|?0XbL7XUJaAk\"0Ec7NB~CT/KyN^`hqCU7a\"rPmiL1mBdB`BCtgE",
+   "hex": "4450173c51048d95a58d1f260495a56d950301011010021b0f4304040d1d0d0d4004040d15150d3c04030d1d1d3b0403070d1503042c3c4c5c06023c000b022063",
+   "expect": {
+    "revision": 4,
+    "grid": 4,
+    "bpm": 120,
+    "bar_steps": 16,
+    "length_steps": 32,
+    "voices": [
+     {
+      "voice": 1,
+      "instrument": 81,
+      "lowest": 60,
+      "notes": [[0, 8, 76], [8, 8, 77], [16, 8, 79], [24, 8, 76]]
+     },
+     {
+      "voice": 2,
+      "instrument": 38,
+      "lowest": 31,
+      "notes": [[0, 8, 48], [8, 8, 50], [16, 8, 43], [24, 8, 48]]
+     },
+     {
+      "voice": 3,
+      "instrument": 4,
+      "lowest": 67,
+      "notes": [[0, 8, 67], [8, 8, 69], [16, 8, 67], [24, 8, 67]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 4,
+      "instrument": 4,
+      "lowest": 64,
+      "notes": [[0, 8, 64], [8, 8, 65], [16, 8, 65], [24, 8, 64]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 5,
+      "instrument": 4,
+      "lowest": 60,
+      "notes": [[0, 8, 60], [8, 8, 62], [16, 8, 62]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 6,
+      "instrument": 4,
+      "lowest": 59,
+      "notes": [[16, 8, 59], [24, 8, 60]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     }
+    ],
+    "drums": {
+     "bars": 1,
+     "pattern_steps": 16,
+     "patterns": [
+      {
+       "kick": [0, 8],
+       "snare": [4, 12]
+      }
+     ],
+     "soft": [
+      {}
+     ],
+     "order": "A",
+     "hits": [[0, 0, 0], [4, 1, 0], [8, 0, 0], [12, 1, 0], [16, 0, 0], [20, 1, 0], [24, 0, 0], [28, 1, 0]]
+    },
+    "groups": [[3, 4, 5, 6]]
+   }
+  },
+  {
+   "name": "extension 11: named by another voice of the group",
+   "note": "the previous case with the entry naming voice 5: any voice of a group stands for all of it",
+   "hex": "4450173c51048d95a58d1f260495a56d950301011010021b0f4304040d1d0d0d4004040d15150d3c04030d1d1d3b0403070d1503042c3c4c5c06023c000b024063",
+   "expect": {
+    "revision": 4,
+    "grid": 4,
+    "bpm": 120,
+    "bar_steps": 16,
+    "length_steps": 32,
+    "voices": [
+     {
+      "voice": 1,
+      "instrument": 81,
+      "lowest": 60,
+      "notes": [[0, 8, 76], [8, 8, 77], [16, 8, 79], [24, 8, 76]]
+     },
+     {
+      "voice": 2,
+      "instrument": 38,
+      "lowest": 31,
+      "notes": [[0, 8, 48], [8, 8, 50], [16, 8, 43], [24, 8, 48]]
+     },
+     {
+      "voice": 3,
+      "instrument": 4,
+      "lowest": 67,
+      "notes": [[0, 8, 67], [8, 8, 69], [16, 8, 67], [24, 8, 67]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 4,
+      "instrument": 4,
+      "lowest": 64,
+      "notes": [[0, 8, 64], [8, 8, 65], [16, 8, 65], [24, 8, 64]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 5,
+      "instrument": 4,
+      "lowest": 60,
+      "notes": [[0, 8, 60], [8, 8, 62], [16, 8, 62]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     },
+     {
+      "voice": 6,
+      "instrument": 4,
+      "lowest": 59,
+      "notes": [[16, 8, 59], [24, 8, 60]],
+      "level": 12,
+      "vibrato": {
+       "depth": 15,
+       "rate": 6.0,
+       "delay": 0
+      }
+     }
+    ],
+    "drums": {
+     "bars": 1,
+     "pattern_steps": 16,
+     "patterns": [
+      {
+       "kick": [0, 8],
+       "snare": [4, 12]
+      }
+     ],
+     "soft": [
+      {}
+     ],
+     "order": "A",
+     "hits": [[0, 0, 0], [4, 1, 0], [8, 0, 0], [12, 1, 0], [16, 0, 0], [20, 1, 0], [24, 0, 0], [28, 1, 0]]
+    },
+    "groups": [[3, 4, 5, 6]]
+   }
+  },
+  {
+   "name": "extension 11: vibrato on a fast arp",
+   "note": "the fast arp case with vibrato on top: it runs through the whole stretch",
+   "text": "sq1:*t#BM5X/?*YhdzTc*TsaYJu_itcEuC?B=O,+<VPB{t!#)@^K#FVBDH9Fww?Cz?Q",
+   "hex": "4450133c51056d8da7978f3c5006472d2d0d051f0211033950054725250f1f355005472d2d0f1f06020e000a0201140b021287",
+   "expect": {
+    "revision": 4,
+    "grid": 4,
+    "bpm": 120,
+    "bar_steps": 16,
+    "length_steps": 64,
+    "voices": [
+     {
+      "voice": 1,
+      "instrument": 81,
+      "lowest": 60,
+      "notes": [[0, 8, 72], [8, 8, 76], [16, 16, 79], [32, 16, 77], [48, 16, 76]]
+     },
+     {
+      "voice": 2,
+      "instrument": 80,
+      "lowest": 60,
+      "notes": [[0, 16, 67], [16, 8, 64], [24, 8, 64], [32, 8, 60], [48, 16, 62]],
+      "vibrato": {
+       "depth": 50,
+       "rate": 7.0,
+       "delay": 100
+      }
+     },
+     {
+      "voice": 3,
+      "instrument": 80,
+      "lowest": 57,
+      "notes": [[0, 16, 64], [16, 8, 60], [24, 8, 60], [32, 16, 57], [48, 16, 59]],
+      "vibrato": {
+       "depth": 50,
+       "rate": 7.0,
+       "delay": 100
+      }
+     },
+     {
+      "voice": 4,
+      "instrument": 80,
+      "lowest": 53,
+      "notes": [[0, 16, 60], [16, 8, 57], [24, 8, 57], [32, 16, 53], [48, 16, 55]],
+      "vibrato": {
+       "depth": 50,
+       "rate": 7.0,
+       "delay": 100
+      }
+     }
+    ],
+    "drums": null,
+    "groups": [[2, 3, 4]],
+    "fast_arp": [
+     {
+      "group": 2,
+      "ms": 20,
+      "held": [
+       [
+        0,
+        16,
+        [60, 64, 67]
+       ],
+       [
+        16,
+        8,
+        [57, 60, 64]
+       ],
+       [
+        24,
+        8,
+        [57, 60, 64]
+       ],
+       [
+        32,
+        8,
+        [53, 57, 60]
+       ],
+       [
+        40,
+        8,
+        [53, 57]
+       ],
+       [
+        48,
+        16,
+        [55, 59, 62]
+       ]
+      ]
+     }
+    ]
+   }
+  },
+  {
    "name": "extension 1: no extra patterns",
    "note": "a type 1 block with K = 0: only the main pattern, and a running order of 4 slots. The voice ends at step 8, but the drums play 4 bars, so the sequence is 64 steps long (without the extension: 16)",
    "text": "sq1:*t?BM5$yP*_HbL~FADQAFB",
@@ -1607,8 +1953,8 @@
   {
    "name": "demo: traveler",
    "note": "one of the demo page's demos",
-   "text": "sq1:oUrDHa&!YA,BZ;?}jb1QVx)Mv(s)KIa&nuE(SwsIunCu9Ctt@e03iPF)/*R@EHD.UkqUB2;a2i:G[2B.g)D}l_M,B[&txdKOlBXL[dB8tH",
-   "hex": "4487271425268b018802617df9795379018c88040063617101790361f515890463c171c179c002f555f0bc2b31181a07f240b199c199d19999898989b189c1999999f0d20ff049999907414045500001000155555555",
+   "text": "sq1:oU@EHa&!YA,BZ;?}jb1QVx)Mv(s)KIa&nuE(SwsIunCu9Ctt@e03iPF)/*R@EHD.UkqUB2;a2i:G[2B.g)D}l_M,B[&txdKOlBXL[dB8B;nBYcF",
+   "hex": "4487371425268b018802617df9795379018c88040063617101790361f515890463c171c179c002f555f0bc2b31181a07f240b199c199d19999898989b189c1999999f0d20ff0499999074140455000010001555555550b020655",
    "expect": {
     "revision": 4,
     "grid": 4,
@@ -1620,7 +1966,12 @@
       "voice": 1,
       "instrument": 37,
       "lowest": 20,
-      "notes": [[0, 4, 36], [6, 1, 36], [10, 2, 31], [12, 10, 34], [22, 2, 34], [24, 4, 29], [28, 2, 34], [32, 6, 36], [38, 1, 36], [46, 4, 31], [50, 2, 31], [52, 2, 33], [56, 2, 34], [62, 2, 31], [64, 4, 36], [70, 1, 36], [74, 2, 31], [76, 10, 34], [86, 2, 34], [88, 4, 29], [92, 2, 34], [96, 6, 36], [102, 2, 36], [110, 4, 31], [114, 2, 43], [116, 2, 33], [118, 2, 43], [120, 2, 34], [122, 1, 43], [126, 2, 31], [128, 4, 36], [134, 1, 36], [138, 2, 31], [140, 10, 34], [150, 2, 34], [152, 4, 29], [156, 2, 34], [160, 6, 36], [166, 1, 36], [174, 4, 31], [178, 2, 31], [180, 2, 33], [184, 2, 34], [190, 2, 31], [192, 4, 36], [198, 1, 36], [202, 2, 31], [204, 10, 34], [214, 2, 34], [216, 4, 29], [220, 2, 34], [224, 6, 36], [230, 2, 36], [238, 4, 31], [242, 2, 43], [244, 2, 33], [246, 2, 43], [248, 2, 34], [250, 1, 43], [254, 2, 31]]
+      "notes": [[0, 4, 36], [6, 1, 36], [10, 2, 31], [12, 10, 34], [22, 2, 34], [24, 4, 29], [28, 2, 34], [32, 6, 36], [38, 1, 36], [46, 4, 31], [50, 2, 31], [52, 2, 33], [56, 2, 34], [62, 2, 31], [64, 4, 36], [70, 1, 36], [74, 2, 31], [76, 10, 34], [86, 2, 34], [88, 4, 29], [92, 2, 34], [96, 6, 36], [102, 2, 36], [110, 4, 31], [114, 2, 43], [116, 2, 33], [118, 2, 43], [120, 2, 34], [122, 1, 43], [126, 2, 31], [128, 4, 36], [134, 1, 36], [138, 2, 31], [140, 10, 34], [150, 2, 34], [152, 4, 29], [156, 2, 34], [160, 6, 36], [166, 1, 36], [174, 4, 31], [178, 2, 31], [180, 2, 33], [184, 2, 34], [190, 2, 31], [192, 4, 36], [198, 1, 36], [202, 2, 31], [204, 10, 34], [214, 2, 34], [216, 4, 29], [220, 2, 34], [224, 6, 36], [230, 2, 36], [238, 4, 31], [242, 2, 43], [244, 2, 33], [246, 2, 43], [248, 2, 34], [250, 1, 43], [254, 2, 31]],
+      "vibrato": {
+       "depth": 30,
+       "rate": 5.5,
+       "delay": 300
+      }
      },
      {
       "voice": 2,
@@ -1988,6 +2339,14 @@
    "hex": "446e1d0e3c51062b43542b436407010110045515080132080132",
    "expect": {
     "error": "repeated block"
+   }
+  },
+  {
+   "name": "reject: two vibrato blocks",
+   "note": "the vibrato case with its type 11 block twice",
+   "hex": "4450133c51046b7989a51f4902956d0b04065510000b0406551000",
+   "expect": {
+    "error": "block repeated"
    }
   },
   {
