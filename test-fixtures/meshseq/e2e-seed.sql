@@ -13,7 +13,7 @@ INSERT INTO transmissions(id,raw_hex,hash,first_seen,route_type,payload_type,pay
 INSERT INTO observations(transmission_id,observer_idx,direction,snr,rssi,score,path_json,timestamp,resolved_path,raw_hex)
   VALUES (-1000202,1,'rx',6.5,-91,0,'[]',CAST(strftime('%s','now','-100 seconds') AS INTEGER),'[]','15006d6573687365712d6532652d31303030323032');
 INSERT INTO transmissions(id,raw_hex,hash,first_seen,route_type,payload_type,payload_version,decoded_json,channel_hash,last_seen)
-  VALUES (-1000203,'15006d6573687365712d6532652d31303030323033','8cca9a627a90e544',strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 seconds'),1,5,0,'{"type":"CHAN","channel":"#meshseq-e2e","decryptionStatus":"decrypted","text":"Frank: sq1:oUrDHa&!YA,BZ;?}jb1QVx)Mv(s)KIa&nuE(SwsIunCu9Ctt@e03iPF)/*R@EHD.UkqUB2;a2i:G[2B.g)D}l_M,B[&txdKOlBXL[dB8tH","sender":"Frank"}','#meshseq-e2e',CAST(strftime('%s','now','-90 seconds') AS INTEGER));
+  VALUES (-1000203,'15006d6573687365712d6532652d31303030323033','8cca9a627a90e544',strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 seconds'),1,5,0,'{"type":"CHAN","channel":"#meshseq-e2e","decryptionStatus":"decrypted","text":"Frank: sq1:oU@EHa&!YA,BZ;?}jb1QVx)Mv(s)KIa&nuE(SwsIunCu9Ctt@e03iPF)/*R@EHD.UkqUB2;a2i:G[2B.g)D}l_M,B[&txdKOlBXL[dB8B;nBYcF","sender":"Frank"}','#meshseq-e2e',CAST(strftime('%s','now','-90 seconds') AS INTEGER));
 INSERT INTO observations(transmission_id,observer_idx,direction,snr,rssi,score,path_json,timestamp,resolved_path,raw_hex)
   VALUES (-1000203,1,'rx',6.5,-91,0,'[]',CAST(strftime('%s','now','-90 seconds') AS INTEGER),'[]','15006d6573687365712d6532652d31303030323033');
 INSERT INTO transmissions(id,raw_hex,hash,first_seen,route_type,payload_type,payload_version,decoded_json,channel_hash,last_seen)

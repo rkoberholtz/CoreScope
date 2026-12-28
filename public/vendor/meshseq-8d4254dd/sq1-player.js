@@ -26,7 +26,7 @@
 (function (root) {
 "use strict";
 const DUR = [1, 2, 3, 4, 6, 8, 12, 16];
-const VERSION = "1.0.0"; // this player's release (a pinned copy: cdn.jsdelivr.net/gh/gurton-thego/meshseq@v1.0.0/site/sq1-player.js)
+const VERSION = "1.1.0"; // this player's release (a pinned copy: cdn.jsdelivr.net/gh/gurton-thego/meshseq@v1.1.0/site/sq1-player.js)
 const PREFIX = "sq1:", DEFAULT_VOICE = 81;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -53,7 +53,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 //   Type 4, soft drum hits: groups of [pattern index] [sound mask] [a step bitmap per sound]; a set bit makes that
 //   hit soft (10 dB below full). Hits that aren't marked play at full, as they would for a player without it.
 const REV = 4, SPAN = 29, REP = 30, TIE = 31, SHORT_DIST = 64, SHORT_REP = 17, MAXDIST = 512, MAXREP = 513, MAXBYTES = 16383;
-const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, EXT_FAST = 10, FAST_MS = 20, FAST_MIN = 10, EXT_LAST = 10, MAX_SECONDS = 600, MIN_LOOP_SECONDS = 1, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
+const EXT_ARRANGE = 1, MAXPATS = 8, EXT_VOICES = 2, MAXVOICES = 10, MAXEVENTS = 65535, EXT_LEVELS = 3, EXT_SOFT = 4, EXT_PICKUP = 5, EXT_GROUPS = 6, EXT_MESSAGE = 7, MESSAGE_MAX = 40, EXT_SWING = 8, EXT_GLIDE = 9, EXT_FAST = 10, FAST_MS = 20, FAST_MIN = 10, EXT_VIB = 11, EXT_LAST = 11, MAX_SECONDS = 600, MIN_LOOP_SECONDS = 1, GLIDE_SEC = 0.072, GLIDE_PER = 0.008, GLIDE_MAX = 0.16;
 // part levels 0-15: 15 is full, each step below is 2 dB quieter. Soft drum hits play 10 dB below full.
 const FULL_LEVEL = 15, SOFT_GAIN = Math.pow(10, -10 / 20);
 const levelGain = (L) => L == null || L >= FULL_LEVEL ? 1 : Math.pow(10, -(FULL_LEVEL - Math.max(0, L)) * 2 / 20);
@@ -289,11 +289,17 @@ function encodeSong(song) {
       if (f) { fastData.push(Math.log2(m & -m), Math.max(FAST_MIN, Math.min(255, Math.round(+f.fast || FAST_MS)))); for (let k = 0; k < MAXVOICES; k++) if (m & (1 << k)) fastVoices.add(k); }
     }
   }
+  // vibrato (type 11): 2 bytes per voice; a group takes one entry, on its lowest voice
+  const vibData = [], vibDone = new Set();
+  const addVib = (ks) => { const w = ks.map((k) => song.parts[k]).find((v) => v && v.vib); if (w) vibData.push([ks[0], ...vibBytes(ks[0], w.vib)]); ks.forEach((k) => vibDone.add(k)); };
+  for (let i = 0; i < groupData.length; i += 2) addVib([...Array(MAXVOICES).keys()].filter((k) => (groupData[i] | groupData[i + 1] << 8) & (1 << k)));
+  song.parts.forEach((v, k) => { if (v.vib && !vibDone.has(k) && k < MAXVOICES && voices[k] && voices[k].ev.length && v.notes.length) addVib([k]); });
+  vibData.sort((x, y) => x[0] - y[0]);
   const msgData = song.message ? [...utf8Encode(cleanMessage(song.message))] : []; // a message (type 7)
   const swing = Math.max(0, Math.min(100, Math.round(song.swing || 0))); // swing (type 8)
   let glideMask = 0; // glide (type 9): the voices that slide from note to note
   song.parts.forEach((v, k) => { if (v.glide && !fastVoices.has(k) && k < MAXVOICES && voices[k] && voices[k].ev.length && v.notes.length) glideMask |= 1 << k; }); // glide doesn't apply in a fast arp
-  if (arr || extra || levels.length || softData.length || hasPickup || groupData.length || msgData.length || swing || glideMask || fastData.length) parts |= 16;
+  if (arr || extra || levels.length || softData.length || hasPickup || groupData.length || msgData.length || swing || glideMask || fastData.length || vibData.length) parts |= 16;
   if (song.loop) parts |= 128;
   const out = [(REV << 4) | song.spq, clamp(Math.round(song.bpm), 40, 295) - 40, parts];
   if (parts & 8) out.push(bar);
@@ -326,6 +332,7 @@ function encodeSong(song) {
   if (swing) out.push(...(song.swing16 ? [EXT_SWING, 2, swing, 1] : [EXT_SWING, 1, swing])); // 8th swing unless it says 16ths
   if (glideMask) out.push(EXT_GLIDE, 2, glideMask & 0xFF, glideMask >> 8);
   if (fastData.length) out.push(EXT_FAST, ...varint(fastData.length), ...fastData);
+  if (vibData.length) out.push(EXT_VIB, vibData.length * 2, ...vibData.flatMap((x) => x.slice(1)));
   return { bytes: Uint8Array.from(out), voices, truncated };
 }
 
@@ -396,6 +403,16 @@ function spreadChords(notes) {
 // how loud each voice plays in the mix. more than two parts at once add up, so they're scaled by √(2 / parts); a voice
 // group counts as one part, and its voices share it (each 1 / √(voices in the group)), so a chord sits about level
 // with a single note. a voice group is song.groups (decoded) or a part with chords: true (the editor's chord lane)
+// ---- vibrato (type 11): a voice with pitch modulation, straight at first and then evenly above and below the written
+// note. a part's vib is { depth: cents each way, rate: Hz, delay: ms }; depth 0 is no vibrato at all, not even the
+// instrument's own; without vib the instrument plays as it always has. stored in 2 bytes: voice << 4 | delay, rate << 4 | depth
+const VIB_DEPTHS = [0, 5, 10, 15, 20, 30, 40, 50, 60, 75, 100, 125, 150, 200, 250, 300], VIB_RATE0 = 3, VIB_RATE_STEP = 0.5, VIB_DELAY_STEP = 50, VIB_RISE = 200;
+const nib = (x) => Math.max(0, Math.min(15, Math.round(x) || 0));
+function vibBytes(k, vib) {
+  let d = 0; VIB_DEPTHS.forEach((c, i) => { if (Math.abs(c - vib.depth) < Math.abs(VIB_DEPTHS[d] - vib.depth)) d = i; });
+  return d ? [k << 4 | nib(vib.delay / VIB_DELAY_STEP), nib((vib.rate - VIB_RATE0) / VIB_RATE_STEP) << 4 | d] : [k << 4, 0];
+}
+const vibOf = (a, b) => b & 15 ? { depth: VIB_DEPTHS[b & 15], rate: VIB_RATE0 + VIB_RATE_STEP * (b >> 4), delay: VIB_DELAY_STEP * (a & 15) } : { depth: 0 };
 // ---- fast arp (type 10): a voice group whose notes, where they sound together, are cycled very fast in one voice,
 // lowest first, a step every `fast` ms, like a tracker's arpeggio effect. heldSegments cuts notes into stretches where
 // the same pitches are held; a stretch starts over wherever a note starts. playParts gives the parts as they play:
@@ -514,7 +531,7 @@ function decodeBytes(b, own = false) {
   if (!(b[2] & 16) && i < b.length) throw new Error("this sequence has extra bytes after its end, so it may have been changed or damaged.");
   if (b[2] & 16) {
     const seen = new Set(); // each known block type once
-    const pendLevels = {}, pendSoft = {}, pendGroups = []; let pendGlide = 0; const pendFast = []; // applied after every block is read: blocks may come in any order
+    const pendLevels = {}, pendSoft = {}, pendGroups = []; let pendGlide = 0; const pendFast = [], pendVib = []; // applied after every block is read: blocks may come in any order
     while (i < b.length) {
       need(2);
       const type = b[i++];
@@ -546,6 +563,8 @@ function decodeBytes(b, own = false) {
         bounded(() => { while (i < end) { need(1); const j = b[i++], h = emptyHits(); readPattern(h); pendSoft[j] = h; } });
       } else if (type === EXT_FAST) {
         for (; i + 1 < end; i += 2) pendFast.push([b[i], b[i + 1]]); // a voice of the group, then ms per step
+      } else if (type === EXT_VIB) {
+        for (; i + 1 < end; i += 2) pendVib.push([b[i], b[i + 1]]); // voice and delay, then rate and depth
       } else if (type === EXT_GLIDE && n >= 2) {
         pendGlide |= b[i] | (b[i + 1] << 8); // a voice mask, low byte first
       } else if (type === EXT_SWING && n) {
@@ -576,6 +595,11 @@ function decodeBytes(b, own = false) {
     song.parts.forEach((v, k) => { if (pendGlide & (1 << k) && v.notes.length) v.glide = true; }); // glide (type 9)
     // fast arp (type 10): on the group that holds the voice it names (kept on the group's first voice); else ignored
     for (const [k, ms] of pendFast) { const g = groups.find((ks) => ks.includes(k)); if (g && !song.parts[g[0]].fast) song.parts[g[0]].fast = Math.max(FAST_MIN, ms || FAST_MS); } // 1-9 ms play as 10
+    // vibrato (type 11): on the voice it names, or every voice of that voice's group; a second entry for it is ignored
+    for (const [x, y] of pendVib) {
+      const k = x >> 4, ks = groups.find((g) => g.includes(k)) || [k];
+      if (k < song.parts.length && song.parts[k].notes.length && !song.parts[k].vib) for (const j of ks) song.parts[j].vib = vibOf(x, y);
+    }
     for (const [j, h] of Object.entries(pendSoft)) {
       const pat = +j === 0 ? song.drums.hits : song.drums.extra[+j - 1];
       if (!pat) continue; // a pattern that doesn't exist
@@ -922,7 +946,7 @@ function tracked(c0) {
 // how long a glide takes: longer for a bigger leap (about 80 ms for a semitone, up to 160 ms for an octave or more),
 // and never more than half the note
 const glideTime = (semis, dur) => Math.min(GLIDE_MAX, GLIDE_SEC + GLIDE_PER * Math.abs(semis), dur / 2);
-function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null, arp = null) {
+function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null, arp = null, vib = null) {
   const { c, seal } = tracked(c0);
   const R = INSTRUMENTS[prog] || INSTRUMENTS[81];
   const freq = 440 * Math.pow(2, (p - 69) / 12);
@@ -1001,7 +1025,16 @@ function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null,
     pitchMods.push(param);
   };
   let vibGain = null;
-  if (R.vib) {
+  if (vib) { // vibrato (type 11), in place of the instrument's own: straight for the delay, then growing to its full depth
+    const on = t0 + vib.delay / 1000;
+    if (vib.depth > 0 && !R.noise && on < stopAt) {
+      const lfo = c.createOscillator(); lfo.frequency.value = vib.rate;
+      const rise = Math.min(vib.delay, VIB_RISE) / 1000;
+      vibGain = c.createGain(); vibGain.gain.value = 0; vibGain.gain.setValueAtTime(rise ? 0 : vib.depth, on);
+      if (rise) vibGain.gain.linearRampToValueAtTime(vib.depth, on + rise);
+      lfo.connect(vibGain); lfo.start(on); lfo.stop(stopAt); nodes.push(lfo); // (the first move is upward)
+    }
+  } else if (R.vib) {
     const lfo = c.createOscillator(); lfo.frequency.value = R.vib[0];
     vibGain = c.createGain(); vibGain.gain.setValueAtTime(0, t0);
     vibGain.gain.linearRampToValueAtTime(R.vib[1], t0 + (R.vib[2] || 0) + 0.05);
@@ -1025,6 +1058,7 @@ function voiceNote(c0, out, prog, p, t0, dur, level = 1, phase = 0, from = null,
       if (R.fm) {
         const m = c.createOscillator(); m.frequency.value = freq * ratio * R.fm[0];
         const mg = c.createGain(); mg.gain.setValueAtTime(freq * ratio * R.fm[1], t0); mg.gain.setTargetAtTime(freq * ratio * R.fm[1] * 0.15, t0, R.fm[2] / 3);
+        if (vib && vibGain) vibGain.connect(m.detune); // the modulator moves with the note, so the tone stays the same
         m.connect(mg); mg.connect(o.frequency); m.start(ts); m.stop(stopAt);
       }
       o.connect(lg); lg.connect(head); o.start(ts); o.stop(stopAt);
@@ -1229,7 +1263,7 @@ function play(c, song, out, when, opts = {}) {
     v.notes.forEach((n, i) => {
       const t = start + swungStep(song, n.s) * stepSec, d = swingOf(song) ? (swungStep(song, n.s + n.l) - swungStep(song, n.s)) * stepSec : n.l * stepSec; // (swing, type 8)
       notes.push({ t, ch: k, end: t + d + (R.r ?? 0.1) * 4 + 0.1 + (R.echo ? R.echo[0] * 6 : 0),
-        play: (cx, o, tt) => voiceNote(cx, o, v.voice, n.p, tt, d, 1, voicePhase(k), froms[i], n.arp) });
+        play: (cx, o, tt) => voiceNote(cx, o, v.voice, n.p, tt, d, 1, voicePhase(k), froms[i], n.arp, v.vib) });
     });
   }
   const dbus = c.createGain(); dbus.gain.value = DRUM_LEVEL * levelGain(song.drums.level); dbus.connect(out);
@@ -1261,7 +1295,7 @@ function stop(out) {
 // stop everything playing on a context, including passes started without an `out` of their own
 function stopAll(c) { for (const o of new Set([...passes].filter((p) => p.c === c).map((p) => p.out))) stop(o); }
 
-const SQ1 = { VERSION, PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, stopAll, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms, heldSegments, playParts, FAST_MS, FAST_MIN, textBytes, findSequences, passSeconds, loops, MAX_SECONDS, MIN_LOOP_SECONDS, DATAGRAM_TYPE, wrapDatagram, unwrapDatagram, cleanName };
+const SQ1 = { VERSION, PREFIX, cleanText, KIT, KIT_GM, DRUM_LEVEL, decodeText, encodeText, decodeBytes, encodeSong, songLength, drumEvents, barSteps, levelGain, FULL_LEVEL, SOFT_GAIN, storedOf, musicalOf, leadOf, emptySong, play, stop, stopAll, output, headroom, fit, peakOf, INSTRUMENTS, voiceNote, drumHit, b91encode, b91decode, spreadChords, mixOf, cleanMessage, MESSAGE_MAX, swungStep, swingUnit, glideFroms, heldSegments, playParts, FAST_MS, FAST_MIN, VIB_DEPTHS, textBytes, findSequences, passSeconds, loops, MAX_SECONDS, MIN_LOOP_SECONDS, DATAGRAM_TYPE, wrapDatagram, unwrapDatagram, cleanName };
 if (typeof module !== "undefined" && module.exports) module.exports = SQ1;
 else root.SQ1 = SQ1;
 })(typeof globalThis !== "undefined" ? globalThis : this);

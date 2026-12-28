@@ -102,6 +102,10 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const p = window.SQ1.play, s = window.SQ1.stop;
     window.SQ1.play = function () { window.__sq1.play++; return p.apply(this, arguments); };
     window.SQ1.stop = function () { window.__sq1.stop++; return s.apply(this, arguments); };
+    // Every oscillator the player makes (it renders ahead in an OfflineAudioContext).
+    window.__oscs = [];
+    const osc = BaseAudioContext.prototype.createOscillator;
+    BaseAudioContext.prototype.createOscillator = function () { const o = osc.apply(this, arguments); window.__oscs.push(o); return o; };
   });
 
   await step('whole-message tunes become players with their length, tempo and voices', async () => {
@@ -127,7 +131,7 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     const eve = await playerOf('Eve');
     assert(eve.textShown === false && eve.textExpanded === 'false', JSON.stringify(eve));
     assert(eve.code === 'sq1:#fKAyc7W0pXd1Em&+"uJPY"', eve.code);
-    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-b6d3bd3d/sq1-player.js"]').length);
+    const n = await page.evaluate(() => document.querySelectorAll('script[src*="meshseq-8d4254dd/sq1-player.js"]').length);
     assert(n === 1, 'player script tags: ' + n);
   });
 
@@ -236,6 +240,11 @@ function assert(c, m) { if (!c) throw new Error(m || 'assertion failed'); }
     assert(!(await playerOf('Eve')).playing, 'Eve still playing');
     assert((await playerOf('Frank')).playing, 'Frank not playing');
     assert(await page.evaluate((n) => window.__sq1.stop === n + 1, stops), 'the first tune was not stopped');
+  });
+
+  await step('meshseq 1.1: Frank\'s tune (traveler) plays with its vibrato, 5.5 Hz', async () => {
+    const rates = await page.evaluate(() => window.__oscs.map((o) => o.frequency.value));
+    assert(rates.length > 0 && rates.includes(5.5), 'no 5.5 Hz modulator among ' + rates.length + ' oscillators');
   });
 
   await step('redrawing the list (new messages) keeps the playing state', async () => {
