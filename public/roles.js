@@ -317,6 +317,14 @@
     sensor: 'Sensors', observer: 'Observers'
   };
 
+  // #2733: the role an observer reports in its /status, as firmware spells it.
+  // A value not listed here is shown as sent. Callers escape the result.
+  var OBSERVER_ROLE_LABELS = { repeater: 'Repeater', room_server: 'Room server', companion: 'Companion' };
+  window.observerRoleLabel = function (role) {
+    if (!role) return 'Unknown';
+    return Object.prototype.hasOwnProperty.call(OBSERVER_ROLE_LABELS, role) ? OBSERVER_ROLE_LABELS[role] : String(role);
+  };
+
   // #1293 — Marker shape per role (WCAG 1.4.1 — shape, not only colour).
   // Single source of truth; ROLE_STYLE.shape is derived from this map.
   window.ROLE_SHAPES = {
@@ -694,6 +702,7 @@
 
   // ─── Fetch server overrides ───
   window.MeshConfigReady = CSApi.fetch('/api/config/client').then(function (r) { return r.json(); }).then(function (cfg) {
+    if (window.LocationPrivacy) window.LocationPrivacy.fromClientConfig(cfg);
     window.MC_CLIENT_RX_COVERAGE = cfg.clientRxCoverage === true;
     window.MC_CLIENT_RF_SAMPLES = cfg.clientRfSamples === true;
     window.MC_CLIENT_RX_APP_URL = typeof cfg.clientRxAppUrl === 'string' ? cfg.clientRxAppUrl : '';
